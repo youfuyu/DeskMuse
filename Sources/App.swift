@@ -3,6 +3,21 @@ import DeskMuseTasks
 import HookBridge
 import ServiceManagement
 
+enum LaunchGuard {
+    /// Detects launches directly from a mounted DMG volume or Gatekeeper App Translocation path.
+    static func isUninstalledVolumeOrTranslocated(_ bundlePath: String) -> Bool {
+        bundlePath.hasPrefix("/Volumes/") || bundlePath.contains("/AppTranslocation/")
+    }
+
+    /// Returns another live instance sharing the same bundle identifier, if any.
+    static func otherRunningInstance(bundleID: String?, currentPID: pid_t) -> NSRunningApplication? {
+        guard let bundleID, !bundleID.isEmpty else { return nil }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+            !$0.isTerminated && $0.processIdentifier != currentPID
+        }
+    }
+}
+
 @main @MainActor
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static func main() {
@@ -78,6 +93,27 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             prefs.set(100,forKey:"opacity")
             prefs.set(false,forKey:"hideFullscreen")
         } else {
+            if let existing = LaunchGuard.otherRunningInstance(
+                bundleID: Bundle.main.bundleIdentifier,
+                currentPID: ProcessInfo.processInfo.processIdentifier
+            ) {
+                existing.activate()
+                NSApp.terminate(nil)
+                return
+            }
+            if LaunchGuard.isUninstalledVolumeOrTranslocated(Bundle.main.bundlePath) {
+                let alert = NSAlert()
+                alert.messageText = "请先将 DeskMuse 安装到「应用程序」目录"
+                alert.informativeText = "当前正从磁盘镜像或临时隔离路径运行（\(Bundle.main.bundlePath)）。请先将 DeskMuse.app 拖入「/Applications」，再从「应用程序」打开，避免更新或开机自启异常。"
+                alert.addButton(withTitle: "退出并打开应用程序目录")
+                alert.addButton(withTitle: "仍要继续运行")
+                NSApp.activate()
+                if alert.runModal() == .alertFirstButtonReturn {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications"))
+                    NSApp.terminate(nil)
+                    return
+                }
+            }
             prefs.importPreviousSettings()
         }
         if prefs.object(forKey:"hooksEnabled") == nil, let legacyHooks = prefs.object(forKey:"codexEnabled") {

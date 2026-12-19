@@ -202,3 +202,12 @@ import Foundation
     b.update(140)
     #expect(b.pose != firstIdle && (b.pose == .reading || b.pose == .tea))
 }
+
+@Test func launchGuardDetectsVolumeAndTranslocatedPaths() {
+    #expect(LaunchGuard.isUninstalledVolumeOrTranslocated("/Volumes/DeskMuse 1.2.1/DeskMuse.app"))
+    #expect(LaunchGuard.isUninstalledVolumeOrTranslocated("/private/var/folders/xx/T/AppTranslocation/ABC/d/DeskMuse.app"))
+    #expect(!LaunchGuard.isUninstalledVolumeOrTranslocated("/Applications/DeskMuse.app"))
+    #expect(!LaunchGuard.isUninstalledVolumeOrTranslocated("/Users/demo/Applications/DeskMuse.app"))
+    #expect(LaunchGuard.otherRunningInstance(bundleID: nil, currentPID: 1) == nil)
+    #expect(LaunchGuard.otherRunningInstance(bundleID: "", currentPID: 1) == nil)
+}

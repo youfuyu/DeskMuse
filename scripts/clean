@@ -1,11 +1,16 @@
 #!/bin/zsh
-# Clean local build artifacts while preserving user pose backups (.build/pack-backups/)
-# and ensuring only /Applications/DeskMuse.app remains installed.
+# Clean local build artifacts AND prune stale macOS Launch Services registrations,
+# preserving user pose backups (.build/pack-backups/) and pinning /Applications/DeskMuse.app
+# as the sole canonical installation.
 set -euo pipefail
 setopt nullglob dotglob
 
 root="${0:A:h:h}"
 cd "$root"
+
+LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+SYS_APP="/Applications/DeskMuse.app"
+USER_APP="$HOME/Applications/DeskMuse.app"
 
 quiet=0
 clean_all=0
@@ -24,6 +29,12 @@ for arg in "$@"; do
     esac
 done
 
+unregister_bundle() {
+    local target="$1"
+    [ -x "$LSREG" ] || return 0
+    "$LSREG" -u "$target" >/dev/null 2>&1 || true
+}
+
 cleaned=()
 
 # 1) Remove local SwiftPM build cache under .build/, preserving .build/pack-backups/
@@ -34,21 +45,26 @@ if [ -d ".build" ]; then
         rm -rf "$entry"
         cleaned+=("$entry")
     done
-    # Remove .build/ if completely empty
     remaining=(.build/*)
     if (( ${#remaining[@]} == 0 )); then
         rmdir .build 2>/dev/null || true
     fi
 fi
 
-# 2) Remove stray .app bundles in repo root and dist/ build outputs
+# 2) Unregister and remove stray .app bundles in repo root and dist/ build outputs
 for app in "$root"/*.app; do
+    unregister_bundle "$app"
     rm -rf "$app"
     cleaned+=("${app:t}")
 done
 
 if [ -d "dist" ]; then
-    for item in dist/*.app dist/release-* dist/*.dmg dist/*.zip dist/SHA256SUMS.txt; do
+    for app in dist/*.app; do
+        unregister_bundle "$app"
+        rm -rf "$app"
+        cleaned+=("$app")
+    done
+    for item in dist/release-* dist/*.dmg dist/*.zip dist/SHA256SUMS.txt; do
         rm -rf "$item"
         cleaned+=("$item")
     done
@@ -70,7 +86,7 @@ if [ -d "scripts/__pycache__" ]; then
     cleaned+=("scripts/__pycache__")
 fi
 
-# 4) Remove leftover temporary build/release scratch directories
+# 4) Unregister and remove leftover temporary build/release scratch directories
 tmp_base="${TMPDIR:-/tmp}"
 tmp_base="${tmp_base%/}"
 for dir in "$tmp_base"/DeskMuse-build-* "$tmp_base"/DeskMuse-release-*; do
@@ -81,30 +97,91 @@ for dir in "$tmp_base"/DeskMuse-build-* "$tmp_base"/DeskMuse-release-*; do
             continue
         fi
     fi
+    unregister_bundle "$dir/DeskMuse.app"
+    unregister_bundle "$dir/dmg-root/DeskMuse.app"
     rm -rf "$dir"
     cleaned+=("$dir")
 done
 
 # 5) Ensure no duplicate copy lingers in ~/Applications when /Applications/DeskMuse.app exists
-sys_app="/Applications/DeskMuse.app"
-user_app="$HOME/Applications/DeskMuse.app"
-if [ -d "$sys_app" ] && [ -d "$user_app" ] && [ ! -L "$user_app" ]; then
-    bid="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$user_app/Contents/Info.plist" 2>/dev/null || true)"
+if [ -d "$SYS_APP" ] && [ -d "$USER_APP" ] && [ ! -L "$USER_APP" ]; then
+    bid="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$USER_APP/Contents/Info.plist" 2>/dev/null || true)"
     if [[ "$bid" == "io.github.youfuyu.DeskMuse" || "$bid" == "local.deskmuse.DeskMuse" ]]; then
-        rm -rf "$user_app"
-        cleaned+=("$user_app")
+        unregister_bundle "$USER_APP"
+        rm -rf "$USER_APP"
+        cleaned+=("$USER_APP")
     fi
 fi
 
-if (( ${#cleaned[@]} > 0 )); then
+# 6) Prune stale Launch Services entries for DeskMuse (temp build paths, unmounted DMGs, legacy IDs)
+#    and pin /Applications/DeskMuse.app as the single authoritative registration.
+ls_pruned=0
+if [ -x "$LSREG" ] && command -v python3 >/dev/null 2>&1; then
+    stale_paths=("${(@f)$(python3 - "$LSREG" "$SYS_APP" <<'PY'
+import os, re, subprocess, sys
+
+lsreg, sys_app = sys.argv[1], sys.argv[2]
+sys_exists = os.path.isdir(sys_app)
+target_ids = {
+    "io.github.youfuyu.DeskMuse",
+    "local.deskmuse.DeskMuse",
+    "local.deskmuse.MintPet",
+}
+
+proc = subprocess.run([lsreg, "-dump"], capture_output=True, text=True)
+if proc.returncode != 0:
+    sys.exit(0)
+
+seen = set()
+for block in re.split(r"-{20,}", proc.stdout):
+    ident_m = re.search(r"^\s*identifier:\s*(\S+)\s*$", block, re.MULTILINE)
+    if not ident_m or ident_m.group(1) not in target_ids:
+        continue
+    path_m = re.search(r"^\s*path:\s*(.+?)\s+\(0x[0-9a-fA-F]+\)\s*$", block, re.MULTILINE)
+    if not path_m:
+        continue
+    path = path_m.group(1).strip()
+    if path == sys_app:
+        continue
+    # Always prune non-existent ghost paths, temp/staging builds, and mounted DMG volumes;
+    # when /Applications/DeskMuse.app exists, prune every non-canonical copy as well.
+    is_temp = ("/DeskMuse-build-" in path or "/DeskMuse-release-" in path or path.startswith("/Volumes/"))
+    if sys_exists or is_temp or not os.path.exists(path):
+        if path not in seen:
+            seen.add(path)
+            print(path)
+PY
+)}")
+    for stale in "${stale_paths[@]}"; do
+        [ -n "$stale" ] || continue
+        unregister_bundle "$stale"
+        ls_pruned=$((ls_pruned + 1))
+    done
+    if [ -d "$SYS_APP" ]; then
+        "$LSREG" -f "$SYS_APP" >/dev/null 2>&1 || true
+    fi
+fi
+
+if (( ${#cleaned[@]} > 0 || ls_pruned > 0 )); then
     if (( quiet )); then
-        echo "DeskMuse post-commit: 已自动清理 ${#cleaned[@]} 项本地构建产物"
+        msg="DeskMuse post-commit: 已自动清理"
+        (( ${#cleaned[@]} > 0 )) && msg+=" ${#cleaned[@]} 项本地构建产物"
+        (( ls_pruned > 0 )) && msg+=" ${ls_pruned} 条 Launch Services 残留记录"
+        echo "$msg"
     else
-        echo "已清理以下构建产物："
-        for item in "${cleaned[@]}"; do
-            echo "  - $item"
-        done
+        if (( ${#cleaned[@]} > 0 )); then
+            echo "已清理以下构建产物："
+            for item in "${cleaned[@]}"; do
+                echo "  - $item"
+            done
+        fi
+        if (( ls_pruned > 0 )); then
+            echo "已从 Launch Services 注销 ${ls_pruned} 条历史/临时 DeskMuse 记录。"
+        fi
+        if [ -d "$SYS_APP" ]; then
+            echo "已刷新唯一安装路径：$SYS_APP"
+        fi
     fi
 elif (( !quiet )); then
-    echo "工作区已干净，无多余本地构建产物。"
+    echo "工作区与 Launch Services 均已干净，仅保留唯一安装路径。"
 fi

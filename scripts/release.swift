@@ -68,7 +68,20 @@ func buildRelease() throws {
 
     let work = fm.temporaryDirectory.appendingPathComponent("DeskMuse-release-" + UUID().uuidString)
     try fm.createDirectory(at: work, withIntermediateDirectories: false)
+    let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    func unregisterBundle(_ url: URL) {
+        guard fm.fileExists(atPath: lsregister) else { return }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: lsregister)
+        proc.arguments = ["-u", url.path]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try? proc.run()
+        proc.waitUntilExit()
+    }
     defer {
+        unregisterBundle(work.appendingPathComponent("DeskMuse.app"))
+        unregisterBundle(work.appendingPathComponent("dmg-root/DeskMuse.app"))
         do { try fm.removeItem(at: work) }
         catch { fputs("未能清理临时目录 \(work.path)\n", stderr) }
     }

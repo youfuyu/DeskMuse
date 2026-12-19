@@ -18,7 +18,21 @@ func deliver() throws {
     let fm = FileManager.default
     let work = fm.temporaryDirectory.appendingPathComponent("DeskMuse-build-" + UUID().uuidString)
     try fm.createDirectory(at: work, withIntermediateDirectories: false)
+    let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    func unregisterBundle(_ url: URL) {
+        guard fm.fileExists(atPath: lsregister) else { return }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: lsregister)
+        proc.arguments = ["-u", url.path]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try? proc.run()
+        proc.waitUntilExit()
+    }
     defer {
+        // Always unregister the temporary .app from Launch Services before deleting it
+        // so macOS never caches stale build paths under the production Bundle ID.
+        unregisterBundle(work.appendingPathComponent("DeskMuse.app"))
         do { try fm.removeItem(at: work) }
         catch { fputs("未能清理临时目录 \(work.path)\n", stderr) }
     }

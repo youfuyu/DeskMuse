@@ -63,7 +63,7 @@ scripts/test
 
 `scripts/test` 完成 Swift 测试、Release 构建、角色包严格校验、命令行工具测试、签名验证和窗口自检后自动清理临时构建目录，**默认不安装应用副本**。如需本地开发时直接覆盖安装到 `/Applications/DeskMuse.app` 并启动（同时清理任何重复的 `~/Applications/DeskMuse.app` 副本），可显式运行 `scripts/run`（或 `scripts/build --install`）。
 
-仓库自带 [scripts/clean](scripts/clean) 与 [.githooks/post-commit](.githooks/post-commit)：新克隆仓库后执行一次 `git config core.hooksPath .githooks`，即可在每次 `git commit` 后自动清理 `.build/` 编译缓存（保留 `.build/pack-backups/`）、`dist/` 安装包、临时构建目录及重复副本，保证本机只在 `/Applications/DeskMuse.app` 保留一份程序。
+仓库自带 [scripts/clean](scripts/clean) 与 [.githooks/post-commit](.githooks/post-commit)：新克隆仓库后执行一次 `git config core.hooksPath .githooks`，即可在每次 `git commit` 后自动清理 `.build/` 编译缓存（保留 `.build/pack-backups/`）、`dist/` 安装包、临时构建目录、重复副本及 Launch Services 残留记录，配合应用内置的单实例互斥与 DMG 挂载卷提醒，保证本机只在 `/Applications/DeskMuse.app` 保留并打开唯一一份程序。详见可复用工程方案 [PACKAGING.md](PACKAGING.md)。
 
 如需构建供他人下载的安装包（`.dmg`、`.zip` 与 `SHA256SUMS.txt`），可在本地运行 `scripts/release`（支持 `--version`、`--arch arm64|universal`、`--output`），或直接推送版本标签（例如 `git tag v1.2.0 && git push origin v1.2.0`）触发 `.github/workflows/release.yml` 在 GitHub Actions（`macos-15`）上自动构建并发布到 GitHub Releases。未配置签名 Secrets 时默认使用 ad-hoc 签名；在仓库 Secrets 中配置 `APPLE_CERT_P12`、`APPLE_CERT_PASSWORD`、`APPLE_SIGNING_IDENTITY`、`APPLE_ID`、`APPLE_APP_PASSWORD`、`APPLE_TEAM_ID` 后会自动启用 Developer ID 签名与 Apple 公证。
 

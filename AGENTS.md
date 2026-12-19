@@ -33,7 +33,7 @@
 
 ## 每次交付
 
-每次完成 DeskMuse 的应用、配置或角色资源修改后，在项目根目录运行 `scripts/test`。它会运行测试、构建 Release、校验角色包、签名与窗口行为，并自动清理本次临时构建目录；**默认不会安装应用副本**（全机仅保留 `/Applications/DeskMuse.app` 一份程序，日常通过 GitHub Releases 的 `.dmg` 安装更新，或本地运行 `scripts/release` 打包 DMG；仅在明确需要本地覆盖安装到 `/Applications/DeskMuse.app` 时才执行 `scripts/run` 或 `scripts/build --install`）。仓库已启用 `.githooks/post-commit`（`git config core.hooksPath .githooks`），每次 `git commit` 后会自动运行 `scripts/clean --quiet` 清理 `.build/`（保留 `.build/pack-backups/`）、`dist/` 构建包、临时构建目录及重复的 `~/Applications/DeskMuse.app` 副本。测试失败先修复，成功后检查临时构建目录已清理。
+每次完成 DeskMuse 的应用、配置或角色资源修改后，在项目根目录运行 `scripts/test`。它会运行测试、构建 Release、校验角色包、签名与窗口行为，并在销毁临时 `.app` 前自动从 Launch Services 注销临时路径；**默认不会安装应用副本**（全机仅保留 `/Applications/DeskMuse.app` 一份程序，日常通过 GitHub Releases 的 `.dmg` 安装更新，或本地运行 `scripts/release` 打包 DMG；仅在明确需要本地覆盖安装到 `/Applications/DeskMuse.app` 时才执行 `scripts/run` 或 `scripts/build --install`）。仓库已启用 `.githooks/post-commit`（`git config core.hooksPath .githooks`），每次 `git commit` 后会自动运行 `scripts/clean --quiet` 清理 `.build/`（保留 `.build/pack-backups/`）、`dist/` 构建包、临时构建目录、重复的 `~/Applications/DeskMuse.app` 副本及 Launch Services 幽灵记录。完整三层防错开与清理方案见 [PACKAGING.md](PACKAGING.md)。测试失败先修复，成功后检查临时构建目录已清理。
 
 ## 验证
 

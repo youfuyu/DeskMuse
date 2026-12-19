@@ -8,6 +8,18 @@ private let applications = URL(fileURLWithPath: "/Applications", isDirectory: tr
 private let target = applications.appendingPathComponent("DeskMuse.app")
 private let userLegacy = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/DeskMuse.app")
 private let legacy = URL(fileURLWithPath:fm.currentDirectoryPath).appendingPathComponent("dist/DeskMuse.app")
+private let lsregisterPath = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+func updateLaunchServices(_ flag:String, _ url:URL) {
+    guard fm.fileExists(atPath:lsregisterPath) else { return }
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath:lsregisterPath)
+    proc.arguments = [flag, url.path]
+    proc.standardOutput = FileHandle.nullDevice
+    proc.standardError = FileHandle.nullDevice
+    try? proc.run()
+    proc.waitUntilExit()
+}
 
 struct InstallError: LocalizedError {
     let reason:String
@@ -85,6 +97,7 @@ func install(_ source:URL) throws {
     var keepStage = false
     defer {
         if !keepStage {
+            updateLaunchServices("-u", stage.appendingPathComponent("DeskMuse.app"))
             do { try fm.removeItem(at:stage) }
             catch { fputs("临时安装目录清理失败：\(stage.path)\n",stderr) }
         }
@@ -109,8 +122,10 @@ func install(_ source:URL) throws {
         }
         // Keep only the single canonical copy in /Applications/DeskMuse.app.
         if fm.fileExists(atPath:userLegacy.path), (try? checkIdentity(userLegacy, allowLegacy:true)) != nil {
+            updateLaunchServices("-u", userLegacy)
             try? fm.removeItem(at:userLegacy)
         }
+        updateLaunchServices("-f", target)
         print("PASS: \(replacing ? "updated" : "installed") and launched \(target.path)")
     } catch {
         if published {
