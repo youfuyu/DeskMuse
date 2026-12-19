@@ -14,7 +14,7 @@ extension App {
         precondition(Bundle.main.executableURL?.lastPathComponent == "DeskMuse")
         try! verifyPackages()
         try! verifyCodex()
-        try! verifyDeepSeek(menu)
+        try! verifyAIChat(menu)
         settingsWindow?.close()
         for i in menu.items.last(where:{$0.submenu != nil})!.submenu!.items {
             selectItem(i)
@@ -255,50 +255,55 @@ extension App {
         print("PASS: role switch, dynamic task menu, active task remapping, single pose override and restore")
     }
 
-    private func verifyDeepSeek(_ menu: NSMenu) throws {
+    private func verifyAIChat(_ menu: NSMenu) throws {
         defer {
             chatWindow?.close()
-            deepSeekSettingsWindow?.close()
+            aiSettingsWindow?.close()
             try? FileManager.default.removeItem(at: store.home)
         }
         menuNeedsUpdate(menu)
-        let chatItem = menu.items.first { $0.representedObject as? String == "deepseekChat" }!
-        let settingsItem = menu.items.first { $0.representedObject as? String == "deepseekSettings" }!
+        let chatItem = menu.items.first { $0.representedObject as? String == "aiChat" }!
+        let settingsItem = menu.items.first { $0.representedObject as? String == "aiSettings" }!
         selectItem(chatItem)
-        precondition(chatWindow?.isVisible == true && chatWindow?.title == "DeskMuse · DeepSeek 对话")
+        precondition(chatWindow?.isVisible == true && chatWindow?.title == "DeskMuse · AI 对话")
         selectItem(settingsItem)
-        precondition(deepSeekSettingsWindow?.isVisible == true && deepSeekSettingsWindow?.title == "DeskMuse · DeepSeek 设置")
+        precondition(aiSettingsWindow?.isVisible == true && aiSettingsWindow?.title == "DeskMuse · AI 模型设置")
 
-        try deepSeekSession.saveConfig(DeepSeekConfig(apiKey: "sk-verify-only", model: "deepseek-reasoner"))
-        let attrs = try FileManager.default.attributesOfItem(atPath: deepSeekSession.store.url.path)
+        var providerA = AIProviderTemplate.openai.makeProfile()
+        providerA.apiKey = "sk-verify-only"
+        let providerB = AIProviderTemplate.ollama.makeProfile()
+        try aiSession.saveConfig(AIChatConfig(activeProviderID: providerA.id, providers: [providerA, providerB]))
+        let attrs = try FileManager.default.attributesOfItem(atPath: aiSession.store.url.path)
         let mode = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
         precondition((mode & 0o777) == 0o600)
+        aiSession.selectProvider(providerB.id)
+        precondition(aiSession.activeProvider.id == providerB.id && aiSession.activeProvider.isReady)
 
-        deepSeekTasks.begin(run: "verify-chat-1")
+        aiTasks.begin(run: "verify-chat-1")
         precondition(model.pose == .thinking)
-        deepSeekTasks.markWorking(run: "verify-chat-1")
+        aiTasks.markWorking(run: "verify-chat-1")
         precondition(model.pose == .working)
         pendingChatOutcome = ChatReplyOutcome(snippet: "测试回复摘录", emotion: .happy)
-        deepSeekTasks.finish(run: "verify-chat-1", success: true)
+        aiTasks.finish(run: "verify-chat-1", success: true)
         precondition(model.pose == .happy && model.speaking && label.stringValue == "测试回复摘录")
 
-        // Concurrent foreground task must drop DeepSeek's bubble outcome without leaking.
+        // Concurrent foreground task must drop AI chat's bubble outcome without leaking.
         localTasks.send(TaskEvent(task: "work", run: "verify-work-bg", action: .start))
-        deepSeekTasks.begin(run: "verify-chat-concurrent")
+        aiTasks.begin(run: "verify-chat-concurrent")
         pendingChatOutcome = ChatReplyOutcome(snippet: "不应串台的旧摘录", emotion: .shy)
-        deepSeekTasks.finish(run: "verify-chat-concurrent", success: true)
+        aiTasks.finish(run: "verify-chat-concurrent", success: true)
         precondition(pendingChatOutcome == nil && model.pose == .working)
         localTasks.send(TaskEvent(task: "work", run: "verify-work-bg", action: .success))
         precondition(model.pose == .happy && label.stringValue != "不应串台的旧摘录")
 
-        deepSeekTasks.begin(run: "verify-chat-2")
-        deepSeekTasks.finish(run: "verify-chat-2", success: false)
+        aiTasks.begin(run: "verify-chat-2")
+        aiTasks.finish(run: "verify-chat-2", success: false)
         precondition(model.pose == .confused && model.speaking)
 
-        deepSeekTasks.begin(run: "verify-chat-3")
-        deepSeekTasks.cancel(run: "verify-chat-3")
+        aiTasks.begin(run: "verify-chat-3")
+        aiTasks.cancel(run: "verify-chat-3")
         precondition(model.taskPose == nil && taskCenter.engine.runs.isEmpty)
         reset()
-        print("PASS: DeepSeek chat/settings windows, 0600 config storage, emotion pose and concurrent bubble isolation")
+        print("PASS: multi-provider AI chat/settings windows, 0600 config storage, emotion pose and concurrent bubble isolation")
     }
 }

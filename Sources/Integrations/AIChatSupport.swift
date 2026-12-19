@@ -1,7 +1,7 @@
 import Carbon.HIToolbox
 import Foundation
 
-enum DeepSeekMarkdownBlock: Equatable, Sendable {
+enum AIMarkdownBlock: Equatable, Sendable {
     case paragraph(String)
     case heading(level: Int, text: String)
     case bullet(String)
@@ -9,14 +9,14 @@ enum DeepSeekMarkdownBlock: Equatable, Sendable {
     case code(language: String, content: String)
 }
 
-enum DeepSeekMarkdownParser {
-    static func parse(_ input: String) -> [DeepSeekMarkdownBlock] {
+enum AIMarkdownParser {
+    static func parse(_ input: String) -> [AIMarkdownBlock] {
         let normalized = input
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
 
-        var blocks: [DeepSeekMarkdownBlock] = []
+        var blocks: [AIMarkdownBlock] = []
         var paragraphBuffer: [String] = []
         var inCodeBlock = false
         var codeLanguage = ""
@@ -92,7 +92,7 @@ enum DeepSeekMarkdownParser {
         return blocks
     }
 
-    private static func parseHeading(_ trimmed: String) -> DeepSeekMarkdownBlock? {
+    private static func parseHeading(_ trimmed: String) -> AIMarkdownBlock? {
         var hashes = 0
         for ch in trimmed {
             if ch == "#" { hashes += 1 } else { break }
@@ -126,7 +126,7 @@ enum DeepSeekMarkdownParser {
     }
 }
 
-enum DeepSeekEmotionAnalyzer {
+enum AIEmotionAnalyzer {
     static func preferredPose(for reply: String, available: Set<Pose> = Set(Pose.standard)) -> Pose {
         let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = text.lowercased()

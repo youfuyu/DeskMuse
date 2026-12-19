@@ -85,13 +85,13 @@ final class PetView: NSView {
 
     var settings: () -> Void = {}
     var openChat: () -> Void = {}
-    var openDeepSeekSettings: () -> Void = {}
+    var openAISettings: () -> Void = {}
     override func rightMouseDown(with event:NSEvent) {
         let menu = NSMenu()
-        let chat = NSMenuItem(title: "DeepSeek 对话…", action: #selector(triggerChat), keyEquivalent: "")
+        let chat = NSMenuItem(title: "AI 对话…", action: #selector(triggerChat), keyEquivalent: "")
         chat.target = self
         menu.addItem(chat)
-        let aiSettings = NSMenuItem(title: "DeepSeek 设置…", action: #selector(triggerDeepSeekSettings), keyEquivalent: "")
+        let aiSettings = NSMenuItem(title: "AI 模型设置…", action: #selector(triggerAISettings), keyEquivalent: "")
         aiSettings.target = self
         menu.addItem(aiSettings)
         menu.addItem(.separator())
@@ -101,7 +101,7 @@ final class PetView: NSView {
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
     @objc private func triggerChat() { openChat() }
-    @objc private func triggerDeepSeekSettings() { openDeepSeekSettings() }
+    @objc private func triggerAISettings() { openAISettings() }
     @objc private func triggerSettings() { settings() }
     var begin: () -> Void = {}
     var finish: (Bool) -> Void = {_ in}

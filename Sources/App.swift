@@ -18,14 +18,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
     var settingsWindow: NSWindow?
     var chatWindow: NSWindow?
-    var deepSeekSettingsWindow: NSWindow?
-    var deepSeekSettingsState: DeepSeekSettingsState?
+    var aiSettingsWindow: NSWindow?
+    var aiSettingsState: AISettingsState?
     var catalog: Catalog!
     var model = Behavior()
     let taskCenter = TaskCenter()
     let localTasks = LocalTaskSource()
-    let deepSeekTasks = DeepSeekTaskSource()
-    lazy var deepSeekSession = DeepSeekSession(store: DeepSeekStore(home: store.home), taskSource: deepSeekTasks)
+    let aiTasks = AIChatTaskSource()
+    lazy var aiSession = AIChatSession(store: AIConfigStore(home: store.home), taskSource: aiTasks)
     let globalHotkey = GlobalHotkey()
     var pendingChatOutcome: ChatReplyOutcome?
     var customBubbleLine: String?
@@ -101,14 +101,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         container.addSubview(view)
         view.wantsLayer = true
         view.settings = { [weak self] in self?.openSettings() }
-        view.openChat = { [weak self] in self?.openDeepSeekChat() }
-        view.openDeepSeekSettings = { [weak self] in self?.openDeepSeekSettings() }
+        view.openChat = { [weak self] in self?.openAIChat() }
+        view.openAISettings = { [weak self] in self?.openAISettings() }
         view.doubleClick = { [weak self] in
             guard let self else { return }
             self.held = false
-            if self.deepSeekSession.config.doubleClickOpensChat {
+            if self.aiSession.config.doubleClickOpensChat {
                 self.render()
-                self.openDeepSeekChat()
+                self.openAIChat()
             } else {
                 self.show(self.model.asleep ? .greet : (self.model.expressions.click.randomElement() ?? .greet))
             }

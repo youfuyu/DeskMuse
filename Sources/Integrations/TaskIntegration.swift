@@ -14,9 +14,9 @@ extension App {
         }
     }
 
-    func syncDeepSeekCharacterContext() {
-        deepSeekSession.activeCharacterID = catalog.info.id
-        deepSeekSession.availablePoses = Set(catalog.poses)
+    func syncAICharacterContext() {
+        aiSession.activeCharacterID = catalog.info.id
+        aiSession.availablePoses = Set(catalog.poses)
     }
 
     func syncGlobalHotkey() {
@@ -24,9 +24,9 @@ extension App {
             globalHotkey.unregister()
             return
         }
-        if deepSeekSession.config.globalHotkeyEnabled {
+        if aiSession.config.globalHotkeyEnabled {
             globalHotkey.register { [weak self] in
-                self?.toggleDeepSeekChat()
+                self?.toggleAIChat()
             }
         } else {
             globalHotkey.unregister()
@@ -63,15 +63,15 @@ extension App {
             self.render(restart:self.model.speaking && !wasSpeaking)
         }
         taskCenter.connect(localTasks)
-        taskCenter.connect(deepSeekTasks)
-        syncDeepSeekCharacterContext()
-        deepSeekSession.onReplyFinished = { [weak self] outcome in
+        taskCenter.connect(aiTasks)
+        syncAICharacterContext()
+        aiSession.onReplyFinished = { [weak self] outcome in
             self?.pendingChatOutcome = outcome
         }
-        deepSeekSession.onConfigChanged = { [weak self] updated in
+        aiSession.onConfigChanged = { [weak self] updated in
             guard let self else { return }
             self.syncGlobalHotkey()
-            self.syncSettingsStateIfOpen(with: updated)
+            self.syncAISettingsStateIfOpen(with: updated)
         }
         syncGlobalHotkey()
         codex.displayStatus = { [weak self] in

@@ -18,11 +18,15 @@ extension App {
             return sub
         }
         menu.autoenablesItems = false
-        deepSeekSession.reloadConfigIfChanged()
+        aiSession.reloadConfigIfChanged()
         item("表情设置…","settings").keyEquivalent = ","
-        let chatLabel = deepSeekSession.config.globalHotkeyEnabled ? "DeepSeek 对话… (⌥⇧D)" : "DeepSeek 对话…"
-        item(chatLabel,"deepseekChat").keyEquivalent = "d"
-        _ = item(deepSeekSession.config.hasAPIKey ? "DeepSeek 设置…" : "DeepSeek 设置…（未配置）","deepseekSettings")
+        let chatLabel = aiSession.config.globalHotkeyEnabled ? "AI 对话… (⌥⇧D)" : "AI 对话…"
+        item(chatLabel,"aiChat").keyEquivalent = "d"
+        let activeProvider = aiSession.activeProvider
+        let settingsLabel = activeProvider.isReady
+            ? "AI 模型设置… · \(activeProvider.name)"
+            : "AI 模型设置…（未配置）"
+        _ = item(settingsLabel,"aiSettings")
         let characters = group("角色 · "+catalog.info.name)
         for role in store.list() {
             _ = item(role.name,"character:"+role.id,role.id == catalog.info.id,characters)
@@ -114,8 +118,8 @@ extension App {
             render()
             return
         case "settings": openSettings(); return
-        case "deepseekChat": openDeepSeekChat(); return
-        case "deepseekSettings": openDeepSeekSettings(); return
+        case "aiChat": openAIChat(); return
+        case "aiSettings": openAISettings(); return
         case "quit": NSApp.terminate(nil); return
         case "pause":
             prefs.set(!paused,forKey:"pause")
