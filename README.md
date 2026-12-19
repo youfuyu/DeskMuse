@@ -14,17 +14,17 @@
 
 ## AI 联动（多服务商 AI 对话与 Codex 状态）
 
-- **厂商无关的 AI 对话与模型设置**：点击菜单栏叶子中的「AI 对话…」、右键桌宠菜单、双击桌宠，或使用全局快捷键 `⌥⇧D`（通过 Carbon `RegisterEventHotKey`，无需辅助功能权限）即可唤起/收起对话窗口。
+- **厂商无关的 AI 对话与模型设置**：点击菜单栏叶子中的「AI 对话…」、右键桌宠菜单、双击桌宠，或使用全局快捷键 `⌥⇧D`（通过 Carbon `RegisterEventHotKey`，无需辅助功能权限）即可唤起/收起对话窗口，打开后自动聚焦输入框并支持中文输入法防误发与 `Esc` 快捷收起。
 - **多服务商与协议适配**：内置 `OpenAI 兼容`（`/chat/completions`）与 `Anthropic Messages`（`/v1/messages`）两套流式协议适配器，可同时保存并一键切换多套服务商配置（内置 DeepSeek、OpenAI、Claude、Gemini、Ollama 本地模型及任意自定义接口模板；本地模型支持关闭 API Key 必填）。新增其他协议只需实现 `AIProviderAdapter`。
-- 支持推理模型的折叠「思考过程」（`reasoning_content` / `thinking_delta`，后续轮次不回传推理文本）、Markdown 与代码块卡片（一键复制代码）、上下文轮次裁剪（10 / 20 / 40 轮或不限）、按当前角色配置专属人设提示词以及连接测试。
-- 提问时桌宠进入「思考」，开始输出正文后切到「认真工作（打字）」，回复完成时可按语气自动切换「开心 / 灵感来了 / 害羞 / 自信 / 思考」等表情，并在气泡展示简短摘录（均可在设置中开关）。
+- 支持多会话新建/切换/删除、单条回复重新生成、回复模型与耗时角标、推理模型的折叠「思考过程」（`reasoning_content` / `thinking_delta`，后续轮次不回传推理文本）、50ms 流式合批节流、Markdown 与代码块卡片（一键复制代码）、上下文轮次裁剪（10 / 20 / 40 轮或不限）、按当前角色配置专属人设提示词以及连接测试。
+- 提问时桌宠进入「思考」，开始输出正文后切到「认真工作（打字）」，回复完成时默认仅联动情绪表情（「开心 / 灵感来了 / 害羞 / 自信 / 思考」等）不在桌宠旁弹冗长文字气泡（也可按需在设置中开启短句摘录）。
 - 配置以 `0600` 权限保存在 `~/Library/Application Support/DeskMuse/ai.json`（仅当前用户可读，拒绝符号链接，不写入项目源码；若存在旧版 `deepseek.json` 会自动迁移）。对话历史默认仅保存在本次运行内存中，也支持按需开启本地 `0600` 持久化（`ai-history.json`）并可随时一键清除。
-- **多客户端钩子联动（按角色独立配置）**：内置 `CodexBridge` 与 `Contents/Helpers/DeskMuseCodex`，通过每用户本机 Mach IPC（`CFMessagePort`）接收脱敏阶段信号（仅 SHA-256 哈希后的 session/turn 标识与状态，不传递 prompt、路径或输出）。内置 **Codex CLI、Antigravity、Claude Code、Cursor** 及任意自定义客户端支持；每个角色（包括 ChatGPT）都可在「设置 → 客户端钩子」中独立勾选要联动的客户端和映射的任务类型，并一键测试联动或复制接入命令（支持 `DeskMuseCodex hook --client <id>` 与 `DeskMuseCodex emit --client <id> --phase ...`）。Codex 快捷安装脚本为 `scripts/codex-hooks install | check | status | remove`，钩子绑定配置保存至 `~/Library/Application Support/DeskMuse/hooks.json`（`0600` 权限）。
+- **多客户端钩子联动（按角色独立配置）**：内置 `CodexBridge` 与 `Contents/Helpers/DeskMuseHook`（兼容 `DeskMuseCodex`），通过每用户本机 Mach IPC（`CFMessagePort`）接收脱敏阶段信号（仅 SHA-256 哈希后的 session/turn 标识与状态，不传递 prompt、路径或输出）。内置 **Codex CLI、Antigravity、Claude Code、Cursor** 及任意自定义客户端支持；每个角色（包括 ChatGPT）都可在「设置 → 客户端钩子」中独立勾选要联动的客户端和映射的任务类型，查看最近事件时间、展开完整配置示例、一键写入 Codex / Claude Code 钩子配置或点击测试效果。命令行也可使用 `scripts/hooks install|check|remove codex|claude-code` 与 `scripts/hooks status`，钩子绑定配置保存至 `~/Library/Application Support/DeskMuse/hooks.json`（`0600` 权限）。
 
 ## 使用
 
 - **全新统一设置中心与极简菜单**：
-  - 点击状态栏叶子图标或右键桌宠的「设置…」（`⌘,`）即可打开四标签页统一设置中心：**通用与外观**（尺寸滑块、窗口与动画行为、自动小憩、快捷唤起）、**角色与表情**（角色切换/导入导出与 13 表情待机/闲置/点击网格）、**客户端钩子**（按角色配置 Codex / Antigravity / Claude Code / Cursor / 自定义客户端与本地任务演示）和 **AI 模型与对话**（多服务商配置、人设与上下文）。
+  - 点击状态栏叶子图标或右键桌宠的「设置…」（`⌘,`）即可打开四标签页统一设置中心：**通用与外观**（尺寸与 60%～100% 不透明度滑块、全屏应用自动隐藏、登录时自动启动、窗口与动画行为、自动小憩、快捷唤起）、**角色与表情**（角色切换/导入导出与 13 表情待机/闲置/点击网格）、**客户端钩子**（按角色配置 Codex / Antigravity / Claude Code / Cursor / 自定义客户端、一键写入与配置示例、本地任务演示）和 **AI 模型与对话**（多服务商配置、人设与上下文）。
   - 状态栏叶子菜单与桌宠右键菜单精简为最常用的实时交互（设置、AI 对话、散步/转身、预览表情、隐藏/显示、归位、暂停动画、鼠标穿透、始终置顶、退出）；启用鼠标穿透后仍可随时从顶部状态栏叶子菜单取消。双击角色默认快速打开 AI 对话（可在设置中关闭）。
 
 - 首次在主屏幕右下方显示「休息」。升级沿用之前的待机选择，「休息」与其他表情在同一网格中，排在网格首位。轻点触发表情与短句，约 3.5 秒后恢复。按住移动 4 pt 以上可拖动，松手后自动避开菜单栏和 Dock。

@@ -366,6 +366,8 @@ private struct MockAITransport: AITransport {
     await t1.value
     #expect(session.threads.first(where: { $0.id == firstThreadID })?.title == "第一个话题问题")
     let assistantID = try #require(session.messages.last?.id)
+    #expect(session.messages.last?.modelName == provider.model)
+    #expect((session.messages.last?.durationSeconds ?? 0) > 0)
     #expect(session.canRegenerate(messageID: assistantID))
 
     let regen = try #require(session.regenerate(messageID: assistantID))

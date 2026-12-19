@@ -453,7 +453,7 @@ struct AIChatView: View {
     }
 }
 
-/// Native NSTextView composer: auto-focus on open and IME-safe Enter handling.
+/// Native NSTextView composer: auto-focus on open, IME-safe Enter, and Esc-to-dismiss.
 private final class ComposerNSTextView: NSTextView {
     var onSubmit: (() -> Void)?
 
@@ -471,7 +471,21 @@ private final class ComposerNSTextView: NSTextView {
             }
             return
         }
+        if selector == #selector(cancelOperation(_:)) {
+            if hasMarkedText() {
+                super.doCommand(by: selector)
+            } else {
+                window?.orderOut(nil)
+            }
+            return
+        }
         super.doCommand(by: selector)
+    }
+}
+
+private final class AIChatWindow: NSWindow {
+    override func cancelOperation(_ sender: Any?) {
+        orderOut(nil)
     }
 }
 
@@ -703,6 +717,12 @@ private struct AIBubbleRow: View {
 
                     if !message.isStreaming && !message.content.isEmpty {
                         HStack(spacing: 12) {
+                            if let meta = metadataText {
+                                Text(meta)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary.opacity(0.8))
+                                    .lineLimit(1)
+                            }
                             Spacer()
                             if canRegenerate {
                                 Button(action: onRegenerate) {
@@ -729,6 +749,17 @@ private struct AIBubbleRow: View {
             }
         }
     }
+
+    private var metadataText: String? {
+        var parts: [String] = []
+        if let model = message.modelName, !model.isEmpty {
+            parts.append(model)
+        }
+        if let seconds = message.durationSeconds {
+            parts.append(String(format: "%.1fs", seconds))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 }
 
 final class AISettingsState: ObservableObject {
@@ -749,7 +780,6 @@ struct AISettingsPanel: View {
     @ObservedObject var state: AISettingsState
     let characterID: String
     let characterName: String
-    let openChat: () -> Void
 
     private let contextTurnOptions: [(label: String, value: Int)] = [
         ("10 轮", 10), ("20 轮", 20), ("40 轮", 40), ("不限", 0)
@@ -815,10 +845,6 @@ struct AISettingsPanel: View {
                 .disabled(session.connectionState == .testing)
 
                 Spacer()
-
-                Button("打开对话") {
-                    if saveDraft() { openChat() }
-                }
 
                 Button("保存") {
                     _ = saveDraft()
@@ -1238,7 +1264,7 @@ extension App {
             openSettings: { [weak self] in self?.openAISettings() }
         )
         let window = chatWindow ?? {
-            let created = NSWindow(
+            let created = AIChatWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 510, height: 630),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered,

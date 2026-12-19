@@ -39,6 +39,8 @@ final class Selection: ObservableObject {
 final class SettingsCenterState: ObservableObject {
     @Published var selectedTab: SettingsTab
     @Published var size: Double
+    @Published var opacity: Double
+    @Published var hideFullscreen: Bool
     @Published var top: Bool
     @Published var pass: Bool
     @Published var pause: Bool
@@ -85,6 +87,8 @@ final class SettingsCenterState: ObservableObject {
         self.selection = Selection(expressions)
         self.aiState = AISettingsState(aiConfig, characterID: characterID)
         self.size = Double(max(100, min(280, prefs.integer(forKey: "size"))))
+        self.opacity = Double(max(60, min(100, prefs.integer(forKey: "opacity"))))
+        self.hideFullscreen = prefs.bool(forKey: "hideFullscreen")
         self.top = prefs.bool(forKey: "top")
         self.pass = prefs.bool(forKey: "pass")
         self.pause = prefs.bool(forKey: "pause")
@@ -108,6 +112,7 @@ final class SettingsCenterState: ObservableObject {
 struct SettingsActions {
     let setBoolPref: (String, Bool) -> Void
     let setSize: (Int) -> Void
+    let setOpacity: (Int) -> Void
     let setSleepMinutes: (Int) -> Void
     let setLaunchAtLogin: (Bool) -> String?
     let toggleVisible: () -> Void
@@ -131,7 +136,6 @@ struct SettingsActions {
     let openTaskFolder: () -> Void
     let reloadTasks: () -> Void
     let openChat: () -> Void
-    let close: () -> Void
 }
 
 private enum SettingsTheme {
@@ -242,8 +246,7 @@ struct SettingsCenterView: View {
                 session: aiSession,
                 state: state.aiState,
                 characterID: catalog.info.id,
-                characterName: catalog.info.name,
-                openChat: actions.openChat
+                characterName: catalog.info.name
             )
         }
     }
@@ -292,6 +295,29 @@ private struct GeneralBehaviorTab: View {
                                 .frame(width: 50, alignment: .trailing)
                         }
 
+                        HStack(spacing: 12) {
+                            Text("不透明度")
+                                .font(.callout)
+                                .frame(width: 68, alignment: .leading)
+                            Slider(
+                                value: Binding(
+                                    get: { state.opacity },
+                                    set: { val in
+                                        let snapped = Int((val / 5).rounded()) * 5
+                                        state.opacity = Double(snapped)
+                                        actions.setOpacity(snapped)
+                                    }
+                                ),
+                                in: 60...100,
+                                step: 5
+                            )
+                            .tint(SettingsTheme.green)
+                            Text("\(Int(state.opacity))%")
+                                .font(.callout.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 50, alignment: .trailing)
+                        }
+
                         HStack(spacing: 8) {
                             Button(state.visible ? "隐藏桌宠" : "显示桌宠") {
                                 actions.toggleVisible()
@@ -311,11 +337,11 @@ private struct GeneralBehaviorTab: View {
                         }
 
                         Divider()
-                        HStack(spacing: 22) {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 10) {
                             prefToggle("始终置顶", key: "top", binding: $state.top)
                             prefToggle("鼠标穿透", key: "pass", binding: $state.pass)
                             prefToggle("暂停动画与自动动作", key: "pause", binding: $state.pause)
-                            Spacer()
+                            prefToggle("全屏应用时自动隐藏", key: "hideFullscreen", binding: $state.hideFullscreen)
                         }
                         Text("开启「鼠标穿透」后，点击会穿过桌宠窗口；可随时从顶部菜单栏叶子图标关闭穿透。")
                             .font(.caption)
@@ -669,7 +695,15 @@ private struct ClientHooksTab: View {
                     .controlSize(.small)
                     .disabled(!state.hooksEnabled || !binding.enabled)
 
-                    Button(state.copiedClientKey == hookKey ? "已复制命令" : "复制 Hook 命令") {
+                    if ClientHookInstaller.supportsAutoInstall(client.id) {
+                        let installed = ClientHookInstaller.isInstalled(clientID: client.id, helperPath: helperPath)
+                        Button(installed ? "移除钩子" : "一键写入") {
+                            toggleAutoHookInstall(clientID: client.id, helperPath: helperPath, currentlyInstalled: installed)
+                        }
+                        .controlSize(.small)
+                    }
+
+                    Button(state.copiedClientKey == hookKey ? "已复制命令" : "复制命令") {
                         copyCommand(hookCmd, key: hookKey)
                     }
                     .controlSize(.small)
@@ -761,6 +795,22 @@ private struct ClientHooksTab: View {
         state.copiedClientKey = key
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
             if state.copiedClientKey == key { state.copiedClientKey = nil }
+        }
+    }
+
+    private func toggleAutoHookInstall(clientID: String, helperPath: String, currentlyInstalled: Bool) {
+        state.hookError = nil
+        do {
+            if currentlyInstalled {
+                let url = try ClientHookInstaller.remove(clientID: clientID, helperPath: helperPath)
+                showNotice("已从 \(url.path) 移除 DeskMuse 钩子")
+            } else {
+                let url = try ClientHookInstaller.install(clientID: clientID, helperPath: helperPath)
+                showNotice("已写入 \(url.path)")
+            }
+            state.liveRevision &+= 1
+        } catch {
+            state.hookError = error.localizedDescription
         }
     }
 
@@ -957,6 +1007,9 @@ extension App {
             setSize: { [weak self] pt in
                 self?.setPetSize(pt)
             },
+            setOpacity: { [weak self] percent in
+                self?.setPetOpacity(percent)
+            },
             setSleepMinutes: { [weak self] minutes in
                 self?.setSleepTimeout(minutes)
             },
@@ -1050,9 +1103,6 @@ extension App {
             },
             openChat: { [weak self] in
                 self?.openAIChat()
-            },
-            close: { [weak self] in
-                self?.settingsWindow?.close()
             }
         )
     }
@@ -1132,6 +1182,8 @@ extension App {
     func syncSettingsUI() {
         guard let state = settingsState else { return }
         state.size = Double(max(100, min(280, prefs.integer(forKey: "size"))))
+        state.opacity = Double(max(60, min(100, prefs.integer(forKey: "opacity"))))
+        state.hideFullscreen = prefs.bool(forKey: "hideFullscreen")
         state.top = prefs.bool(forKey: "top")
         state.pass = prefs.bool(forKey: "pass")
         state.pause = prefs.bool(forKey: "pause")

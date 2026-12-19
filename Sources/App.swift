@@ -45,7 +45,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var motion = Motion()
     var trip: Journey?
     var nextWalk = Double.infinity
-    var mayMove: Bool { visible && !paused && !held && !reduceMotion && model.taskPose == nil }
+    var mayMove: Bool { effectiveVisible && !paused && !held && !reduceMotion && model.taskPose == nil }
     private var autoDeadline: Double {
         // Preserve the due time across idle poses. Leave room for a full round trip.
         guard catalog.travel, nextWalk.isFinite, mayMove, prefs.bool(forKey:"wander"), model.canStroll,
@@ -57,8 +57,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     var held = false
     var visible = true
+    var autoHiddenForFullscreen = false
+    var effectiveVisible: Bool { visible && !autoHiddenForFullscreen }
     var paused: Bool { prefs.bool(forKey:"pause") }
     var size: CGFloat { CGFloat(max(100,min(280,prefs.integer(forKey:"size")))) }
+    var petOpacity: CGFloat { CGFloat(max(60,min(100,prefs.integer(forKey:"opacity")))) / 100.0 }
     var now: Double { ProcessInfo.processInfo.systemUptime }
     var screens: [CGRect] { NSScreen.screens.map(\.visibleFrame) }
 
@@ -72,10 +75,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             prefs.set(true,forKey:"accent")
             prefs.set(false,forKey:"reduce")
             prefs.set(false,forKey:"wander")
+            prefs.set(100,forKey:"opacity")
+            prefs.set(false,forKey:"hideFullscreen")
         } else {
             prefs.importPreviousSettings()
         }
-        prefs.register(defaults:["codexEnabled":true,"size":160,"top":true,"idle":true,"sleep":10,"lines":true])
+        prefs.register(defaults:["codexEnabled":true,"size":160,"opacity":100,"hideFullscreen":false,"top":true,"idle":true,"sleep":10,"lines":true])
         do {
             try store.migrateBuiltinID(prefs)
             catalog = try store.load(prefs.string(forKey:"activeCharacter") ?? CharacterStore.builtinID)
@@ -101,6 +106,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil)
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(systemDidWake),
             name:NSWorkspace.didWakeNotification,object:nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(activeSpaceOrAppChanged),
+            name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(activeSpaceOrAppChanged),
+            name:NSWorkspace.didActivateApplicationNotification,object:nil)
         installEditShortcuts()
         let container = NSView()
         panel.contentView = container
@@ -162,7 +171,49 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !model.asleep && model.taskPose == nil && !paused {
             model.reset(at: now)
         }
+        updateFullscreenVisibility()
         render()
+    }
+
+    @objc private func activeSpaceOrAppChanged(_ note:Notification) {
+        guard catalog != nil else { return }
+        updateFullscreenVisibility()
+    }
+
+    func updateFullscreenVisibility() {
+        let shouldHide = prefs.bool(forKey: "hideFullscreen") && isOtherAppFullscreen()
+        guard shouldHide != autoHiddenForFullscreen else { return }
+        autoHiddenForFullscreen = shouldHide
+        if effectiveVisible {
+            panel.orderFrontRegardless()
+            if !paused && !model.asleep { model.update(now) }
+        } else {
+            panel.orderOut(nil)
+        }
+        render()
+    }
+
+    private func isOtherAppFullscreen() -> Bool {
+        guard !CommandLine.arguments.contains("--verify"),
+              let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              front.bundleIdentifier != "com.apple.finder" else { return false }
+        let targetScreen = panel.screen?.frame ?? NSScreen.main?.frame ?? .zero
+        guard targetScreen.width > 0 && targetScreen.height > 0 else { return false }
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        let pid = front.processIdentifier
+        for entry in list {
+            guard (entry[kCGWindowOwnerPID as String] as? Int32) == pid,
+                  (entry[kCGWindowLayer as String] as? Int) == 0,
+                  let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: boundsDict) else { continue }
+            if abs(rect.width - targetScreen.width) <= 2 && abs(rect.height - targetScreen.height) <= 2 {
+                return true
+            }
+        }
+        return false
     }
 
     var launchAtLoginEnabled: Bool {
@@ -255,7 +306,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func setBoolPreference(_ key: String, _ value: Bool) {
         prefs.set(value, forKey: key)
-        if key == "pause" {
+        if key == "hideFullscreen" {
+            updateFullscreenVisibility()
+        } else if key == "pause" {
             if !paused && !model.asleep { model.update(now) }
             render()
         } else if ["top","pass","lines","reduce","blink","accent","typing","dream","gesture","wander"].contains(key) {
@@ -263,6 +316,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             reset()
         }
+        syncSettingsUI()
+    }
+    func setPetOpacity(_ percent: Int) {
+        let clamped = max(60, min(100, percent))
+        prefs.set(clamped, forKey: "opacity")
+        panel.alphaValue = petOpacity
         syncSettingsUI()
     }
     func setPetSize(_ pt: Int) {
@@ -286,9 +345,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func togglePetVisibility() {
         visible.toggle()
-        if visible { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
+        if effectiveVisible { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
         if model.asleep || model.pose == .working || model.pose == .sleeping {
-            if visible && !paused && !model.asleep { model.update(now) }
+            if effectiveVisible && !paused && !model.asleep { model.update(now) }
             render()
         } else {
             reset()
@@ -297,6 +356,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func movePetHome() {
         visible = true
+        autoHiddenForFullscreen = false
         position(nil)
         panel.orderFrontRegardless()
         if model.asleep || model.pose == .working || model.pose == .sleeping {
@@ -374,14 +434,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         timer?.invalidate()
         timer = nil
-        let active = visible && !held && !paused && !model.asleep
+        let active = effectiveVisible && !held && !paused && !model.asleep
         panel.level = prefs.bool(forKey:"top") ? .floating : .normal
         panel.ignoresMouseEvents = prefs.bool(forKey:"pass")
+        panel.alphaValue = petOpacity
         let visual = catalog.resolve(model.pose)
         let style = catalog.styles[visual.rawValue]!
         view.frame = CGRect(x:0,y:-style.offset*size/512,width:size,height:size)
         view.image = catalog.pictures[visual]
-        let bodyEnabled = visible && !held && !paused && !reduceMotion &&
+        let bodyEnabled = effectiveVisible && !held && !paused && !reduceMotion &&
             animation.clips[visual]?[.body] != nil && (!model.asleep || visual == .sleeping) &&
             (visual != .working || prefs.bool(forKey:"typing")) &&
             (visual != .sleeping || prefs.bool(forKey:"dream"))
@@ -393,7 +454,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             suppressBubble = false
         }
         guard active else {
-            hideBubblePanel(immediate: held || !visible)
+            hideBubblePanel(immediate: held || !effectiveVisible)
             return
         }
         let bubbleText = customBubbleLine ?? style.line
@@ -414,7 +475,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func refreshMotion(restart:Bool = false) {
         let visual = catalog.resolve(model.pose)
-        let active = visible && !held && !paused && !model.asleep && !reduceMotion
+        let active = effectiveVisible && !held && !paused && !model.asleep && !reduceMotion
         let enabled = Set([Action.blink,.accent,.gesture].filter { active && prefs.bool(forKey:$0.rawValue) })
         let clips = animation.playbackClips(for:visual,gestures:enabled.contains(.gesture))
         let wasGesturing = motion.gestureFrame != nil

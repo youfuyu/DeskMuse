@@ -234,3 +234,144 @@ struct ClientHookStore: Sendable {
         try SecureLocalFile.writeAtomic0600(data, to: url)
     }
 }
+
+/// Safe atomic installer for known client hook JSON files (Codex CLI & Claude Code).
+enum ClientHookInstaller {
+    struct Target {
+        let configURL: URL
+        let events: [String]
+        let command: String
+        let timeout: Int?
+    }
+
+    static func supportsAutoInstall(_ clientID: String) -> Bool {
+        clientID == "codex" || clientID == "claude-code"
+    }
+
+    static func target(for clientID: String, helperPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Target? {
+        let quoted = "'" + helperPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        switch clientID {
+        case "codex":
+            let codexHome = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
+                ?? home.appendingPathComponent(".codex")
+            return Target(
+                configURL: codexHome.appendingPathComponent("hooks.json"),
+                events: ["PreModelRequest", "PreToolUse", "PostModelRequest", "Stop", "Interrupt", "SessionEnd"],
+                command: "if [ -x \(quoted) ]; then \(quoted) hook; fi",
+                timeout: 2
+            )
+        case "claude-code":
+            let claudeHome = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: $0) }
+                ?? home.appendingPathComponent(".claude")
+            return Target(
+                configURL: claudeHome.appendingPathComponent("settings.json"),
+                events: ["UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"],
+                command: "if [ -x \(quoted) ]; then \(quoted) hook --client claude-code; fi",
+                timeout: nil
+            )
+        default:
+            return nil
+        }
+    }
+
+    private static func hookEntry(command: String, timeout: Int?) -> [String: Any] {
+        var hook: [String: Any] = ["type": "command", "command": command]
+        if let timeout { hook["timeout"] = timeout }
+        return ["hooks": [hook]]
+    }
+
+    private static func matchesEntry(_ candidate: Any, command: String) -> Bool {
+        guard let dict = candidate as? [String: Any],
+              let hooks = dict["hooks"] as? [[String: Any]],
+              hooks.count == 1,
+              let first = hooks.first,
+              first["type"] as? String == "command",
+              first["command"] as? String == command else { return false }
+        return true
+    }
+
+    static func isInstalled(clientID: String, helperPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        guard let target = target(for: clientID, helperPath: helperPath, home: home),
+              (try? SecureLocalFile.rejectSymlink(target.configURL)) != nil,
+              let data = try? Data(contentsOf: target.configURL),
+              let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let hooks = doc["hooks"] as? [String: Any] else { return false }
+        return target.events.allSatisfy { event in
+            guard let groups = hooks[event] as? [Any] else { return false }
+            return groups.contains { matchesEntry($0, command: target.command) }
+        }
+    }
+
+    static func install(clientID: String, helperPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> URL {
+        try modify(clientID: clientID, helperPath: helperPath, home: home, install: true)
+    }
+
+    static func remove(clientID: String, helperPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> URL {
+        try modify(clientID: clientID, helperPath: helperPath, home: home, install: false)
+    }
+
+    private static func modify(clientID: String, helperPath: String, home: URL, install: Bool) throws -> URL {
+        guard let target = target(for: clientID, helperPath: helperPath, home: home) else {
+            throw AIChatError.storage("该客户端暂不支持一键写入，请点击「配置示例」复制接入。")
+        }
+        try SecureLocalFile.rejectSymlink(target.configURL)
+        let fm = FileManager.default
+        var doc: [String: Any] = [:]
+        if fm.fileExists(atPath: target.configURL.path) {
+            let data = try Data(contentsOf: target.configURL)
+            guard let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw AIChatError.storage("请检查 \(target.configURL.lastPathComponent) 是否为有效 JSON 对象。")
+            }
+            doc = parsed
+        }
+        var hooks = (doc["hooks"] as? [String: Any]) ?? [:]
+        if doc["hooks"] != nil && !(doc["hooks"] is [String: Any]) {
+            throw AIChatError.storage("请检查 \(target.configURL.lastPathComponent) 中的 hooks 字段。")
+        }
+
+        let entry = hookEntry(command: target.command, timeout: target.timeout)
+        var changed = false
+        for event in target.events {
+            var groups = (hooks[event] as? [Any]) ?? []
+            if hooks[event] != nil && !(hooks[event] is [Any]) {
+                throw AIChatError.storage("请检查 hooks.\(event) 字段格式。")
+            }
+            if install {
+                if !groups.contains(where: { matchesEntry($0, command: target.command) }) {
+                    groups.append(entry)
+                    hooks[event] = groups
+                    changed = true
+                }
+            } else {
+                let filtered = groups.filter { !matchesEntry($0, command: target.command) }
+                if filtered.count != groups.count {
+                    if filtered.isEmpty { hooks.removeValue(forKey: event) }
+                    else { hooks[event] = filtered }
+                    changed = true
+                }
+            }
+        }
+
+        if changed {
+            if hooks.isEmpty { doc.removeValue(forKey: "hooks") }
+            else { doc["hooks"] = hooks }
+
+            let folder = target.configURL.deletingLastPathComponent()
+            if !fm.fileExists(atPath: folder.path) {
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            }
+            var data = try JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys])
+            data.append(0x0A)
+            let temp = folder.appendingPathComponent(".\(target.configURL.lastPathComponent)-\(UUID().uuidString).tmp")
+            try data.write(to: temp, options: .atomic)
+            defer { if fm.fileExists(atPath: temp.path) { try? fm.removeItem(at: temp) } }
+            try SecureLocalFile.rejectSymlink(target.configURL)
+            if !install && doc.isEmpty && target.configURL.lastPathComponent == "hooks.json" {
+                try? fm.removeItem(at: target.configURL)
+            } else {
+                _ = try fm.replaceItemAt(target.configURL, withItemAt: temp)
+            }
+        }
+        return target.configURL
+    }
+}

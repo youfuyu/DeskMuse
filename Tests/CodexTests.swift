@@ -126,6 +126,22 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
         let snippet = client.configSnippet(helperPath: "/Applications/DeskMuse.app/Contents/Helpers/DeskMuseHook")
         #expect(!snippet.pathHint.isEmpty && !snippet.content.isEmpty)
     }
+
+    // Verify safe atomic install/remove for Claude Code preserving existing unrelated settings.
+    let claudeDir = home.appendingPathComponent(".claude")
+    try fm.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+    let claudeSettings = claudeDir.appendingPathComponent("settings.json")
+    try Data(#"{"theme":"dark","permissions":{"allow":["Read"]}}"#.utf8).write(to: claudeSettings)
+    let helper = "/Applications/DeskMuse.app/Contents/Helpers/DeskMuseHook"
+    #expect(!ClientHookInstaller.isInstalled(clientID: "claude-code", helperPath: helper, home: home))
+    _ = try ClientHookInstaller.install(clientID: "claude-code", helperPath: helper, home: home)
+    #expect(ClientHookInstaller.isInstalled(clientID: "claude-code", helperPath: helper, home: home))
+    let installedJSON = try #require(JSONSerialization.jsonObject(with: try Data(contentsOf: claudeSettings)) as? [String: Any])
+    #expect(installedJSON["theme"] as? String == "dark")
+    _ = try ClientHookInstaller.remove(clientID: "claude-code", helperPath: helper, home: home)
+    #expect(!ClientHookInstaller.isInstalled(clientID: "claude-code", helperPath: helper, home: home))
+    let cleanedJSON = try #require(JSONSerialization.jsonObject(with: try Data(contentsOf: claudeSettings)) as? [String: Any])
+    #expect(cleanedJSON["theme"] as? String == "dark" && cleanedJSON["hooks"] == nil)
 }
 
 @MainActor @Test func multiClientRoutingRespectsPerCharacterBindings() throws {

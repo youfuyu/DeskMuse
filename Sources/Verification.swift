@@ -272,6 +272,10 @@ extension App {
             openSettings(tab: tab)
             precondition(settingsWindow?.isVisible == true && settingsState?.selectedTab == tab)
         }
+        setPetOpacity(80)
+        precondition(abs(panel.alphaValue - 0.8) < 0.01)
+        setPetOpacity(100)
+        precondition(abs(panel.alphaValue - 1.0) < 0.01)
 
         var providerA = AIProviderTemplate.openai.makeProfile()
         providerA.apiKey = "sk-verify-only"

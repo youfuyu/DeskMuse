@@ -9,6 +9,7 @@ import DeskMuseTasks
     private var timer:Timer?
     private var counters:[String:Int] = [:]
     private var clientCounters:[String:Int] = [:]
+    private var lastEventAt:[String:Date] = [:]
     private var closed:[String] = []
     private struct Run {
         let client:String
@@ -30,6 +31,7 @@ import DeskMuseTasks
     var activeCount:Int { sessions.count }
     var received:Int { counters.values.reduce(0,+) }
     func receivedCount(for clientID:String) -> Int { clientCounters[clientID,default:0] }
+    func lastEventDate(for clientID:String) -> Date? { lastEventAt[clientID] }
     func activeCount(for clientID:String) -> Int { sessions.values.filter { $0.client == clientID }.count }
     func statusText(for clientID:String) -> String {
         if emit == nil { return "通道已关闭" }
@@ -39,7 +41,13 @@ import DeskMuseTasks
             return "\(state) · \(matching.count) 个任务"
         }
         let count = receivedCount(for:clientID)
-        return count == 0 ? "等待事件" : "空闲 · 已收 \(count) 次"
+        guard count > 0 else { return "等待事件" }
+        if let date = lastEventAt[clientID] {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "HH:mm:ss"
+            return "空闲 · 已收 \(count) 次 · \(formatter.string(from:date))"
+        }
+        return "空闲 · 已收 \(count) 次"
     }
     var summary:String {
         if emit == nil { return "已关闭" }
@@ -84,6 +92,7 @@ import DeskMuseTasks
         sessions.removeAll()
         counters.removeAll()
         clientCounters.removeAll()
+        lastEventAt.removeAll()
         closed.removeAll()
         emit = nil
         onStateChanged?()
@@ -133,6 +142,7 @@ import DeskMuseTasks
         let client = event.effectiveClient
         counters[event.phase.rawValue,default:0] += 1
         clientCounters[client,default:0] += 1
+        lastEventAt[client] = Date()
         defer {
             schedule()
             onStateChanged?()

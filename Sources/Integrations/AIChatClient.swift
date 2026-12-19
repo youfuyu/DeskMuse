@@ -49,6 +49,8 @@ struct AIMessage: Identifiable, Equatable, Sendable {
     var isStreaming: Bool
     var error: String?
     let timestamp: Date
+    var modelName: String?
+    var durationSeconds: Double?
 
     init(
         id: UUID = UUID(),
@@ -57,7 +59,9 @@ struct AIMessage: Identifiable, Equatable, Sendable {
         reasoning: String = "",
         isStreaming: Bool = false,
         error: String? = nil,
-        timestamp: Date = Date()
+        timestamp: Date = Date(),
+        modelName: String? = nil,
+        durationSeconds: Double? = nil
     ) {
         self.id = id
         self.role = role
@@ -66,6 +70,8 @@ struct AIMessage: Identifiable, Equatable, Sendable {
         self.isStreaming = isStreaming
         self.error = error
         self.timestamp = timestamp
+        self.modelName = modelName
+        self.durationSeconds = durationSeconds
     }
 }
 
@@ -556,6 +562,11 @@ final class AIChatSession: ObservableObject {
     private let taskSource: AIChatTaskSource
     private var currentTask: Task<Void, Never>?
     private var currentRunID: String?
+    private var currentAssistantID: UUID?
+    private var bufferedReasoning = ""
+    private var bufferedContent = ""
+    private var flushScheduled = false
+    private var lastFlushTime: TimeInterval = 0
     private var lastConfigModified: Date?
     var lastAutoScrollTime: TimeInterval = 0
 
@@ -732,8 +743,10 @@ final class AIChatSession: ObservableObject {
     }
 
     func stopGenerating() {
+        flushBufferedChunks()
         currentTask?.cancel()
         currentTask = nil
+        currentAssistantID = nil
         if let run = currentRunID {
             taskSource.cancel(run: run)
             currentRunID = nil
@@ -808,12 +821,19 @@ final class AIChatSession: ObservableObject {
         if explicitText == nil { draft = "" }
         statusError = nil
         isNearBottom = true
+        let usedModel = config.activeProvider.trimmedModel
+        let startedAt = ProcessInfo.processInfo.systemUptime
         messages.append(userMessage)
         let assistantID = UUID()
-        messages.append(AIMessage(id: assistantID, role: .assistant, content: "", isStreaming: true))
+        messages.append(AIMessage(id: assistantID, role: .assistant, content: "", isStreaming: true, modelName: usedModel))
 
         let runID = UUID().uuidString
         currentRunID = runID
+        currentAssistantID = assistantID
+        bufferedReasoning = ""
+        bufferedContent = ""
+        flushScheduled = false
+        lastFlushTime = 0
         isBusy = true
         taskSource.begin(run: runID)
 
@@ -825,11 +845,15 @@ final class AIChatSession: ObservableObject {
                     await self?.applyChunk(chunk, assistantID: assistantID, runID: runID)
                 }
                 guard self.currentRunID == runID else { return }
+                self.flushBufferedChunks()
                 self.currentTask = nil
                 self.currentRunID = nil
+                self.currentAssistantID = nil
                 self.isBusy = false
+                let elapsed = max(0.05, ProcessInfo.processInfo.systemUptime - startedAt)
                 if let index = self.messages.firstIndex(where: { $0.id == assistantID }) {
                     self.messages[index].isStreaming = false
+                    self.messages[index].durationSeconds = elapsed
                     let finalContent = self.messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines)
                     if finalContent.isEmpty {
                         self.messages[index].error = AIChatError.emptyResponse.localizedDescription
@@ -851,15 +875,19 @@ final class AIChatSession: ObservableObject {
                 }
             } catch is CancellationError {
                 guard self.currentRunID == runID else { return }
+                self.flushBufferedChunks()
                 self.currentTask = nil
                 self.currentRunID = nil
+                self.currentAssistantID = nil
                 self.isBusy = false
                 self.persistHistoryIfEnabled()
                 self.taskSource.cancel(run: runID)
             } catch {
                 guard self.currentRunID == runID else { return }
+                self.flushBufferedChunks()
                 self.currentTask = nil
                 self.currentRunID = nil
+                self.currentAssistantID = nil
                 self.isBusy = false
                 let description = error.localizedDescription
                 self.statusError = description
@@ -876,14 +904,42 @@ final class AIChatSession: ObservableObject {
     }
 
     private func applyChunk(_ chunk: AIChunk, assistantID: UUID, runID: String) {
-        guard currentRunID == runID,
-              let index = messages.firstIndex(where: { $0.id == assistantID }) else { return }
+        guard currentRunID == runID, currentAssistantID == assistantID else { return }
         if !chunk.reasoning.isEmpty {
-            messages[index].reasoning += chunk.reasoning
+            bufferedReasoning += chunk.reasoning
         }
         if !chunk.content.isEmpty {
-            messages[index].content += chunk.content
+            bufferedContent += chunk.content
             taskSource.markWorking(run: runID)
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if lastFlushTime == 0 || now - lastFlushTime >= 0.05 {
+            flushBufferedChunks()
+        } else if !flushScheduled {
+            flushScheduled = true
+            let delay = max(0.01, 0.05 - (now - lastFlushTime))
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                self.flushScheduled = false
+                self.flushBufferedChunks()
+            }
+        }
+    }
+
+    private func flushBufferedChunks() {
+        guard !bufferedReasoning.isEmpty || !bufferedContent.isEmpty else { return }
+        defer {
+            bufferedReasoning = ""
+            bufferedContent = ""
+            lastFlushTime = ProcessInfo.processInfo.systemUptime
+        }
+        guard let assistantID = currentAssistantID,
+              let index = messages.firstIndex(where: { $0.id == assistantID }) else { return }
+        if !bufferedReasoning.isEmpty {
+            messages[index].reasoning += bufferedReasoning
+        }
+        if !bufferedContent.isEmpty {
+            messages[index].content += bufferedContent
         }
     }
 

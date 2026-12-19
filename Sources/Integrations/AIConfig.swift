@@ -473,7 +473,9 @@ struct AIConfigStore: Sendable {
                             reasoning: $0.reasoning,
                             isStreaming: false,
                             error: $0.error,
-                            timestamp: $0.timestamp
+                            timestamp: $0.timestamp,
+                            modelName: $0.modelName,
+                            durationSeconds: $0.durationSeconds
                         )
                     }
                 )
@@ -514,7 +516,9 @@ struct AIConfigStore: Sendable {
                         content: $0.content,
                         reasoning: $0.reasoning,
                         error: $0.error,
-                        timestamp: $0.timestamp
+                        timestamp: $0.timestamp,
+                        modelName: $0.modelName,
+                        durationSeconds: $0.durationSeconds
                     )
                 }
             )
@@ -587,5 +591,7 @@ struct AIConfigStore: Sendable {
         let reasoning: String
         let error: String?
         let timestamp: Date
+        let modelName: String?
+        let durationSeconds: Double?
     }
 }
