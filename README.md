@@ -63,6 +63,8 @@ scripts/test
 
 `scripts/run` 执行同一流程。脚本完成 Swift 测试、Release 构建、角色包严格校验、命令行工具测试、签名验证和窗口自检后，会自动退出正在运行的旧版，覆盖安装到 `~/Applications/DeskMuse.app` 并启动。单独执行 `scripts/build` 也会安装并启动，但跳过单元测试、命令行工具测试和窗口自检。
 
+如需构建供他人下载的安装包（`.dmg`、`.zip` 与 `SHA256SUMS.txt`），可在本地运行 `scripts/release`（支持 `--version`、`--arch arm64|universal`、`--output`），或直接推送版本标签（例如 `git tag v1.2.0 && git push origin v1.2.0`）触发 `.github/workflows/release.yml` 在 GitHub Actions（`macos-15`）上自动构建并发布到 GitHub Releases。未配置签名 Secrets 时默认使用 ad-hoc 签名；在仓库 Secrets 中配置 `APPLE_CERT_P12`、`APPLE_CERT_PASSWORD`、`APPLE_SIGNING_IDENTITY`、`APPLE_ID`、`APPLE_APP_PASSWORD`、`APPLE_TEAM_ID` 后会自动启用 Developer ID 签名与 Apple 公证。
+
 每次构建使用独立临时目录，结束后自动清理。更新时会保留原应用直到确认新版启动，失败时尝试回滚。用户偏好、导入角色和表情备份独立保存。项目目录中的 `dist/` 只供手动导出 GIF 预览使用。
 
 应用打包通过校验的 Characters 角色包、Tasks 共享任务和应用图标。`Tests/Fixtures/Q2/` 保留动画回归样本，Assets、Reference 和 Artwork 保留原始素材。历史绘图脚本在 `Artwork/Generators/`，从项目根目录运行，输出到 `.build/artwork/`。先用 `swift Artwork/Generators/sprites.swift rest greet-reading-tea-thinking shy-happy-idea-working confidence-confused-annoyed-sleeping` 提取原画，再按需运行其余脚本。

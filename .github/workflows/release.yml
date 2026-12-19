@@ -1,0 +1,179 @@
+name: Release macOS App
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.2.0; defaults to Info.plist)'
+        required: false
+        default: ''
+      arch:
+        description: 'Target architecture'
+        required: true
+        default: 'arm64'
+        type: choice
+        options:
+          - arm64
+          - universal
+      draft:
+        description: 'Create GitHub Release as draft'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-15
+    env:
+      KEYCHAIN_PATH: ${{ runner.temp }}/deskmuse-signing.keychain-db
+      RELEASE_DIR: ${{ runner.temp }}/deskmuse-release
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version and metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${{ inputs.version }}" ]; then
+            RAW="${{ inputs.version }}"
+          elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            RAW="${GITHUB_REF_NAME}"
+          else
+            RAW="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
+          fi
+          VERSION="${RAW#v}"
+          VERSION="${VERSION#V}"
+          TAG="v${VERSION}"
+          ARCH="${{ inputs.arch || 'arm64' }}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "arch=${ARCH}" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=${VERSION}, tag=${TAG}, arch=${ARCH}"
+
+      - name: Import Apple Developer ID certificate (optional)
+        id: cert
+        shell: bash
+        env:
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_CERT_P12:-}" ] || [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            echo "No Developer ID secrets configured; using ad-hoc signing."
+            exit 0
+          fi
+          KEYCHAIN_PASS="$(uuidgen)"
+          CERT_FILE="${RUNNER_TEMP}/developer-id.p12"
+          echo "$APPLE_CERT_P12" | base64 --decode > "$CERT_FILE"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_FILE" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          rm -f "$CERT_FILE"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build, test, and package DeskMuse (.dmg + .zip)
+        shell: zsh
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          swift --version
+          chmod +x scripts/release scripts/packs scripts/icon scripts/test-packs
+          scripts/release \
+            --version "${{ steps.meta.outputs.version }}" \
+            --arch "${{ steps.meta.outputs.arch }}" \
+            --output "$RELEASE_DIR"
+          ls -lh "$RELEASE_DIR"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeskMuse-${{ steps.meta.outputs.version }}-macos-${{ steps.meta.outputs.arch }}
+          path: ${{ env.RELEASE_DIR }}/*
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          ARCH="${{ steps.meta.outputs.arch }}"
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+
+          NOTARIZED="false"
+          if [ -n "$APPLE_SIGNING_IDENTITY" ] && [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            NOTARIZED="true"
+          fi
+
+          {
+            echo "## DeskMuse ${VERSION} (macOS ${ARCH})"
+            echo ""
+            echo "支持 macOS 14 及以上版本。"
+            echo ""
+            echo "### 安装方式"
+            echo "1. 下载 \`DeskMuse-${VERSION}-macos-${ARCH}.dmg\`，双击挂载后将 \`DeskMuse.app\` 拖入 **Applications**（应用程序）目录。"
+            echo "2. 或下载 \`DeskMuse-${VERSION}-macos-${ARCH}.zip\` 解压后移入 \`~/Applications/\` 或 \`/Applications/\`。"
+            echo ""
+            if [ "$NOTARIZED" = "true" ]; then
+              echo "> 已使用 Apple Developer ID 签名并通过 Apple Notarization 公证，可直接双击打开。"
+            else
+              echo "### 首次打开提示（Ad-hoc 签名）"
+              echo "本版本使用 Ad-hoc 签名（未经过 Apple 公证）。若通过浏览器下载后 macOS 提示“无法打开”或“已损坏”，请在终端执行以下命令移除下载隔离属性后再打开："
+              echo ""
+              echo "\`\`\`sh"
+              echo "xattr -dr com.apple.quarantine /Applications/DeskMuse.app"
+              echo "\`\`\`"
+              echo ""
+              echo "（若安装在用户目录，将路径替换为 \`~/Applications/DeskMuse.app\`。）"
+            fi
+            echo ""
+            echo "### 校验和（SHA-256）"
+            echo "\`\`\`"
+            cat "${RELEASE_DIR}/SHA256SUMS.txt"
+            echo "\`\`\`"
+          } > "$NOTES_FILE"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${RELEASE_DIR}"/* --clobber
+            gh release edit "$TAG" --notes-file "$NOTES_FILE"
+          else
+            ARGS=(--title "DeskMuse ${VERSION}" --notes-file "$NOTES_FILE")
+            if [ "${{ inputs.draft }}" = "true" ]; then
+              ARGS+=(--draft)
+            fi
+            if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then
+              ARGS+=(--target "${GITHUB_SHA}")
+            fi
+            gh release create "$TAG" "${RELEASE_DIR}"/* "${ARGS[@]}"
+          fi
+
+      - name: Clean up signing keychain
+        if: always() && steps.cert.outputs.signed == 'true'
+        shell: bash
+        run: |
+          if [ -f "$KEYCHAIN_PATH" ]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
