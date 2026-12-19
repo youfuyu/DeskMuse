@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>local.deskmuse.DeskMuse</string>
+<key>CFBundleIdentifier</key><string>io.github.youfuyu.DeskMuse</string>
 <key>CFBundleIconFile</key><string>DeskMuse.icns</string>
 <key>CFBundleDisplayName</key><string>DeskMuse</string>
 <key>CFBundleName</key><string>DeskMuse</string>

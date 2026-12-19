@@ -3,7 +3,7 @@ import CoreFoundation
 
 /// Per-login Mach IPC. No network endpoint, polling, history file or background daemon.
 public enum CodexPort {
-    public static let name = "local.deskmuse.codex.v1.\(getuid())"
+    public static let name = "io.github.youfuyu.DeskMuse.codex.v1.\(getuid())"
     public static let signal:Int32 = 1
     public static let status:Int32 = 2
 

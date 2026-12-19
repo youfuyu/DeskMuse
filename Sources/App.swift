@@ -15,7 +15,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let panel = PetPanel(), bubble = PetPanel(), view = PetView()
     let label = NSTextField(labelWithString:"")
     let prefs = CommandLine.arguments.contains("--verify")
-        ? UserDefaults(suiteName:"local.deskmuse.DeskMuse.verify")! : UserDefaults.standard
+        ? UserDefaults(suiteName:"io.github.youfuyu.DeskMuse.verify")! : UserDefaults.standard
     let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
     var settingsWindow: NSWindow?
     var settingsState: SettingsCenterState?
@@ -67,7 +67,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains("--verify") {
-            prefs.removePersistentDomain(forName:"local.deskmuse.DeskMuse.verify")
+            prefs.removePersistentDomain(forName:"io.github.youfuyu.DeskMuse.verify")
             for key in ["pass","pause"] { prefs.set(false,forKey:key) }
             prefs.set(10,forKey:"sleep")
             prefs.set(true,forKey:"lines")

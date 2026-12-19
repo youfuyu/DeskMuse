@@ -10,7 +10,7 @@ extension App {
         precondition(settingsWindow?.isVisible == true)
         precondition(settingsWindow?.title == "DeskMuse · 设置")
         precondition(menu.items.last?.title == "退出 DeskMuse")
-        precondition(Bundle.main.bundleIdentifier == "local.deskmuse.DeskMuse")
+        precondition(Bundle.main.bundleIdentifier == "io.github.youfuyu.DeskMuse")
         precondition(Bundle.main.executableURL?.lastPathComponent == "DeskMuse")
         let contextMenu = buildPetContextMenu()
         precondition(contextMenu.items.contains { $0.representedObject as? String == "aiChat" })
@@ -104,7 +104,7 @@ extension App {
                     if catalog.travel { await verifyTravel(menu) }
                 }
                 print("PASS: \(catalog.poses.count) menu poses, panel, hide, pass-through, pause, restore, motion controls, typing, sleep, wake, feedback timer")
-                prefs.removePersistentDomain(forName:"local.deskmuse.DeskMuse.verify")
+                prefs.removePersistentDomain(forName:"io.github.youfuyu.DeskMuse.verify")
                 selectItem(menu.items.last!)
             }
         }

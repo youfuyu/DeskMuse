@@ -2,7 +2,8 @@
 import AppKit
 
 private let fm = FileManager.default
-private let identifier = "local.deskmuse.DeskMuse"
+private let identifier = "io.github.youfuyu.DeskMuse"
+private let legacyIdentifiers: Set<String> = ["local.deskmuse.DeskMuse"]
 private let applications = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
 private let target = applications.appendingPathComponent("DeskMuse.app")
 private let legacy = URL(fileURLWithPath:fm.currentDirectoryPath).appendingPathComponent("dist/DeskMuse.app")
@@ -13,12 +14,14 @@ struct InstallError: LocalizedError {
     var errorDescription:String? { reason }
 }
 
-func checkIdentity(_ url:URL) throws {
+func checkIdentity(_ url:URL, allowLegacy:Bool = false) throws {
     let properties = try url.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+    let plist = NSDictionary(contentsOf:url.appendingPathComponent("Contents/Info.plist"))
+    let bundleID = plist?["CFBundleIdentifier"] as? String
+    let validID = bundleID == identifier || (allowLegacy && bundleID.map { legacyIdentifiers.contains($0) } == true)
     guard properties.isDirectory == true, properties.isSymbolicLink == false,
-          let plist = NSDictionary(contentsOf:url.appendingPathComponent("Contents/Info.plist")),
-          plist["CFBundleIdentifier"] as? String == identifier,
-          plist["CFBundleExecutable"] as? String == "DeskMuse" else {
+          validID,
+          plist?["CFBundleExecutable"] as? String == "DeskMuse" else {
         throw InstallError("路径不是 DeskMuse 应用，未覆盖 \(url.path)")
     }
 }
@@ -32,10 +35,20 @@ func execute(_ path:String,_ args:[String]) throws {
     if task.terminationStatus != 0 { throw InstallError("\(path) 执行失败") }
 }
 
-func running(_ url:URL) -> [NSRunningApplication] {
-    NSRunningApplication.runningApplications(withBundleIdentifier:identifier).filter {
-        $0.bundleURL?.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path && !$0.isTerminated
+func running(_ url:URL, includeLegacy:Bool = false) -> [NSRunningApplication] {
+    let ids = includeLegacy ? [identifier] + Array(legacyIdentifiers) : [identifier]
+    let targetPath = url.resolvingSymlinksInPath().path
+    var seen = Set<pid_t>()
+    var apps: [NSRunningApplication] = []
+    for id in ids {
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier:id) {
+            guard !app.isTerminated,
+                  app.bundleURL?.resolvingSymlinksInPath().path == targetPath,
+                  seen.insert(app.processIdentifier).inserted else { continue }
+            apps.append(app)
+        }
     }
+    return apps
 }
 
 func waitUntil(_ ready:()->Bool) -> Bool {
@@ -64,7 +77,7 @@ func install(_ source:URL) throws {
     try checkIdentity(source)
     try fm.createDirectory(at:applications,withIntermediateDirectories:true)
     let replacing = fm.fileExists(atPath:target.path)
-    if replacing { try checkIdentity(target) }
+    if replacing { try checkIdentity(target, allowLegacy:true) }
 
     let stage = applications.appendingPathComponent(".DeskMuse-stage-"+UUID().uuidString)
     try fm.createDirectory(at:stage,withIntermediateDirectories:false)
@@ -78,8 +91,8 @@ func install(_ source:URL) throws {
     let candidate = stage.appendingPathComponent("DeskMuse.app")
     try fm.copyItem(at:source,to:candidate)
     try execute("/usr/bin/codesign",["--verify","--strict",candidate.path])
-    let old = running(target)
-    let project = running(legacy)
+    let old = running(target, includeLegacy:true)
+    let project = running(legacy, includeLegacy:true)
     let restart = !old.isEmpty ? target : (!project.isEmpty ? legacy : nil)
     try stop(old + project)
     var published = false
