@@ -124,6 +124,176 @@ fi
 git config core.hooksPath .githooks
 ```
 
+### 完整可复制的通用 `scripts/clean` 模板
+
+复制到目标仓库的 `scripts/clean`（`chmod +x scripts/clean`），只需按需修改顶部 `# === Project Config ===` 区块：
+
+```zsh
+#!/bin/zsh
+# Reusable macOS build artifact cleaner & Launch Services deduplicator.
+set -euo pipefail
+setopt nullglob dotglob
+
+root="${0:A:h:h}"
+cd "$root"
+
+# === Project Config (customize only this block) ===
+INFO_PLIST="${INFO_PLIST:-$root/Info.plist}"
+APP_NAME="${APP_NAME:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$INFO_PLIST" 2>/dev/null || basename "$root")}"
+BUNDLE_ID="${BUNDLE_ID:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO_PLIST" 2>/dev/null || true)}"
+LEGACY_BUNDLE_IDS=()                      # e.g. ("com.example.OldAppName")
+TMP_PREFIXES=("${APP_NAME}-build-" "${APP_NAME}-release-")
+PRESERVE_BUILD_SUBDIRS=()                 # Subdirs inside .build/ to preserve
+EXTRA_BUILD_DIRS=("build" "src-tauri/target/release/bundle/macos")
+CANONICAL_APP="/Applications/${APP_NAME}.app"
+USER_DUPLICATE_APP="$HOME/Applications/${APP_NAME}.app"
+# ==================================================
+
+LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+quiet=0
+clean_all=0
+for arg in "$@"; do
+    case "$arg" in
+        --quiet|-q) quiet=1 ;;
+        --all) clean_all=1 ;;
+        -h|--help) echo "Usage: scripts/clean [--quiet] [--all]"; exit 0 ;;
+        *) echo "Unknown option: $arg" >&2; exit 2 ;;
+    esac
+done
+
+unregister_bundle() {
+    [ -x "$LSREG" ] && "$LSREG" -u "$1" >/dev/null 2>&1 || true
+}
+
+is_preserved_subdir() {
+    local keep
+    for keep in "${PRESERVE_BUILD_SUBDIRS[@]}"; do [[ "$1" == "$keep" ]] && return 0; done
+    return 1
+}
+
+matches_known_bundle_id() {
+    [ -n "$1" ] || return 1
+    [[ -n "$BUNDLE_ID" && "$1" == "$BUNDLE_ID" ]] && return 0
+    local legacy
+    for legacy in "${LEGACY_BUNDLE_IDS[@]}"; do [[ "$1" == "$legacy" ]] && return 0; done
+    return 1
+}
+
+cleaned=()
+
+# 1) Remove local SwiftPM .build/ cache while preserving whitelisted subdirs
+if [ -d ".build" ]; then
+    for entry in .build/*; do
+        is_preserved_subdir "${entry:t}" && continue
+        rm -rf "$entry"
+        cleaned+=("$entry")
+    done
+    remaining=(.build/*)
+    (( ${#remaining[@]} == 0 )) && rmdir .build 2>/dev/null || true
+fi
+
+# 2) Unregister and remove stray .app bundles in repo root, dist/, and extra build dirs
+for app in "$root"/*.app; do
+    unregister_bundle "$app"; rm -rf "$app"; cleaned+=("${app:t}")
+done
+
+if [ -d "dist" ]; then
+    for app in dist/*.app dist/*/*.app; do
+        unregister_bundle "$app"; rm -rf "$app"; cleaned+=("$app")
+    done
+    for item in dist/release-* dist/*.dmg dist/*.zip dist/SHA256SUMS.txt; do
+        rm -rf "$item"; cleaned+=("$item")
+    done
+    remaining=(dist/*)
+    (( ${#remaining[@]} == 0 )) && rmdir dist 2>/dev/null || true
+fi
+
+for extra in "${EXTRA_BUILD_DIRS[@]}"; do
+    [ -d "$extra" ] || continue
+    for app in "$extra"/*.app "$extra"/*/*.app; do
+        unregister_bundle "$app"; rm -rf "$app"; cleaned+=("$app")
+    done
+done
+
+# 3) Unregister and remove leftover temp build/release scratch dirs
+tmp_base="${TMPDIR:-/tmp}"; tmp_base="${tmp_base%/}"
+for prefix in "${TMP_PREFIXES[@]}"; do
+    for dir in "$tmp_base"/"${prefix}"*; do
+        [ -d "$dir" ] || continue
+        if (( quiet && !clean_all )) && [ -n "$(find "$dir" -maxdepth 0 -mmin -1 2>/dev/null)" ]; then
+            continue
+        fi
+        for nested_app in "$dir"/*.app "$dir"/*/*.app; do unregister_bundle "$nested_app"; done
+        rm -rf "$dir"; cleaned+=("$dir")
+    done
+done
+
+# 4) Remove duplicate ~/Applications/<App>.app when /Applications/<App>.app exists
+if [ -d "$CANONICAL_APP" ] && [ -d "$USER_DUPLICATE_APP" ] && [ ! -L "$USER_DUPLICATE_APP" ]; then
+    bid="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$USER_DUPLICATE_APP/Contents/Info.plist" 2>/dev/null || true)"
+    if matches_known_bundle_id "$bid"; then
+        unregister_bundle "$USER_DUPLICATE_APP"; rm -rf "$USER_DUPLICATE_APP"; cleaned+=("$USER_DUPLICATE_APP")
+    fi
+fi
+
+# 5) Prune stale Launch Services entries for whitelisted Bundle IDs, then pin canonical app
+ls_pruned=0
+if [ -x "$LSREG" ] && command -v python3 >/dev/null 2>&1; then
+    target_ids=()
+    [ -n "$BUNDLE_ID" ] && target_ids+=("$BUNDLE_ID")
+    target_ids+=("${LEGACY_BUNDLE_IDS[@]}")
+
+    stale_paths=("${(@f)$(python3 - "$LSREG" "$CANONICAL_APP" "${target_ids[@]}" <<'PY'
+import os, re, subprocess, sys
+
+lsreg, canonical_app = sys.argv[1], sys.argv[2]
+target_ids = {x for x in sys.argv[3:] if x}
+if not target_ids:
+    sys.exit(0)
+canonical_exists = os.path.isdir(canonical_app)
+proc = subprocess.run([lsreg, "-dump"], capture_output=True, text=True)
+if proc.returncode != 0:
+    sys.exit(0)
+
+ephemeral = ("/DerivedData/", "/Build/Products/", "/var/folders/", "/tmp/", "/Volumes/", "/.build/", "/dist/", "/target/")
+seen = set()
+for block in re.split(r"-{20,}", proc.stdout):
+    ident_m = re.search(r"^\s*identifier:\s*(\S+)\s*$", block, re.MULTILINE)
+    if not ident_m or ident_m.group(1) not in target_ids:
+        continue
+    path_m = re.search(r"^\s*path:\s*(.+?)\s+\(0x[0-9a-fA-F]+\)\s*$", block, re.MULTILINE)
+    if not path_m:
+        continue
+    path = path_m.group(1).strip()
+    if path == canonical_app:
+        continue
+    if canonical_exists or any(m in path for m in ephemeral) or not os.path.exists(path):
+        if path not in seen:
+            seen.add(path)
+            print(path)
+PY
+)}")
+    for stale in "${stale_paths[@]}"; do
+        [ -n "$stale" ] || continue
+        unregister_bundle "$stale"
+        ls_pruned=$((ls_pruned + 1))
+    done
+    [ -d "$CANONICAL_APP" ] && "$LSREG" -f "$CANONICAL_APP" >/dev/null 2>&1 || true
+fi
+
+if (( ${#cleaned[@]} > 0 || ls_pruned > 0 )); then
+    if (( quiet )); then
+        echo "${APP_NAME} post-commit: cleaned ${#cleaned[@]} artifact(s), ${ls_pruned} Launch Services entry(ies)"
+    else
+        echo "Cleaned ${#cleaned[@]} artifact(s), unregistered ${ls_pruned} Launch Services entry(ies)."
+        [ -d "$CANONICAL_APP" ] && echo "Pinned: $CANONICAL_APP"
+    fi
+elif (( !quiet )); then
+    echo "Clean: workspace and Launch Services only reference canonical installation."
+fi
+```
+
 ---
 
 ## 第 3 层：运行期护栏（Runtime LaunchGuard）
