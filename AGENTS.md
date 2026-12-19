@@ -48,4 +48,6 @@
 - 任务核心是独立 SwiftPM 库 `TaskSystem/`。运行实例按来源和运行 ID 隔离。新增任务优先改 `Tasks/<ID>/task.json`。角色映射及个人覆盖在 `Sources/TaskProfiles.swift`，`Behavior.swift` 只接收展示状态。修改事件时运行 `scripts/packs replay chatgpt Examples/tasks.jsonl`，检查交接和重复事件。真实来源需确认支持的公开接口并取得授权。
 - 个人任务位于 `~/Library/Application Support/DeskMuse/Tasks/`。工具检查项目任务，应用另加载个人任务。保留本机个人配置。
 - 节拍和优先级在 `Motion.swift`，图层与帧缓存归 `Rendering.swift`，路线在 `Travel.swift`。共用 App 的调度器。
-- 设置、角色操作和菜单分别在 `Settings.swift`、`LibraryActions.swift`、`Menu.swift`。自检在 `Verification.swift`。跨角色测试看 `Tests/CharacterTests.swift`，旧画稿精确配准测试使用 `Tests/Fixtures/Q2/` 中的冻结样本。
+- 设置外壳、通用外观与表情面板在 `Sources/Settings.swift`，客户端钩子界面在 `Sources/ClientHooksUI.swift`，AI 对话窗在 `Sources/AIChatUI.swift`，AI 模型设置在 `Sources/AISettingsUI.swift`；角色库操作和菜单分别在 `Sources/LibraryActions.swift`、`Sources/Menu.swift`。
+- AI 服务商配置、协议适配与支持工具在 `Sources/Integrations/AIConfig.swift`、`AIChatClient.swift`、`AIChatSupport.swift`，多客户端钩子与一键写入在 `Sources/Integrations/ClientHooks.swift`、`CodexTaskSource.swift` 及命令行 `scripts/hooks`（`scripts/codex-hooks` 为兼容封装）。应用图标源文件在 `Assets/AppIcon.png`，由 `scripts/icon` 生成 `.icns`。
+- 自检在 `Sources/Verification.swift`。跨角色测试看 `Tests/CharacterTests.swift`，旧画稿精确配准测试使用 `Tests/Fixtures/Q2/` 中的冻结样本。

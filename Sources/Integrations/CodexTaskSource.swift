@@ -3,6 +3,11 @@ import CodexBridge
 import DeskMuseTasks
 
 @MainActor final class CodexTaskSource:TaskSource {
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
     let sourceID = "codex"
     private var emit:TaskEmitter?
     private var port:CFMessagePort?
@@ -43,9 +48,7 @@ import DeskMuseTasks
         let count = receivedCount(for:clientID)
         guard count > 0 else { return "等待事件" }
         if let date = lastEventAt[clientID] {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "HH:mm:ss"
-            return "空闲 · 已收 \(count) 次 · \(formatter.string(from:date))"
+            return "空闲 · 已收 \(count) 次 · \(Self.timeFormatter.string(from:date))"
         }
         return "空闲 · 已收 \(count) 次"
     }

@@ -150,7 +150,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         label.textColor = NSColor(red:0.19,green:0.32,blue:0.21,alpha:1)
         label.font = .systemFont(ofSize:13,weight:.medium)
         box.addSubview(label)
-        status.button?.image = NSImage(systemSymbolName:"leaf.fill",accessibilityDescription:"DeskMuse 桌宠")
+        status.button?.image = makeMenuBarIcon()
+        status.button?.image?.accessibilityDescription = "DeskMuse 桌宠"
         status.button?.toolTip = "DeskMuse · "+catalog.info.name
         let menu = NSMenu()
         menu.delegate = self
@@ -238,13 +239,62 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func makeMenuBarIcon() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            NSColor.labelColor.setFill()
+            NSColor.labelColor.setStroke()
+
+            // Left botanical leaf
+            let leftLeaf = NSBezierPath()
+            leftLeaf.move(to: NSPoint(x: 8.6, y: 4.8))
+            leftLeaf.curve(to: NSPoint(x: 2.3, y: 11.4), controlPoint1: NSPoint(x: 4.4, y: 5.0), controlPoint2: NSPoint(x: 2.1, y: 7.7))
+            leftLeaf.curve(to: NSPoint(x: 8.6, y: 6.7), controlPoint1: NSPoint(x: 5.4, y: 10.6), controlPoint2: NSPoint(x: 7.9, y: 9.0))
+            leftLeaf.close()
+            leftLeaf.fill()
+
+            // Right botanical leaf
+            let rightLeaf = NSBezierPath()
+            rightLeaf.move(to: NSPoint(x: 9.4, y: 4.8))
+            rightLeaf.curve(to: NSPoint(x: 15.7, y: 11.4), controlPoint1: NSPoint(x: 13.6, y: 5.0), controlPoint2: NSPoint(x: 15.9, y: 7.7))
+            rightLeaf.curve(to: NSPoint(x: 9.4, y: 6.7), controlPoint1: NSPoint(x: 12.6, y: 10.6), controlPoint2: NSPoint(x: 10.1, y: 9.0))
+            rightLeaf.close()
+            rightLeaf.fill()
+
+            // Short stem joining the twin leaves
+            let stem = NSBezierPath()
+            stem.lineWidth = 1.45
+            stem.lineCapStyle = .round
+            stem.move(to: NSPoint(x: 9.0, y: 6.2))
+            stem.line(to: NSPoint(x: 8.6, y: 2.2))
+            stem.stroke()
+
+            // Four-point muse inspiration spark nestled above the leaves
+            let spark = NSBezierPath()
+            let cx: CGFloat = 9.0, cy: CGFloat = 13.2
+            let outer: CGFloat = 3.6, inner: CGFloat = 1.05
+            spark.move(to: NSPoint(x: cx, y: cy + outer))
+            spark.curve(to: NSPoint(x: cx + outer, y: cy), controlPoint1: NSPoint(x: cx + inner, y: cy + inner), controlPoint2: NSPoint(x: cx + inner, y: cy + inner))
+            spark.curve(to: NSPoint(x: cx, y: cy - outer), controlPoint1: NSPoint(x: cx + inner, y: cy - inner), controlPoint2: NSPoint(x: cx + inner, y: cy - inner))
+            spark.curve(to: NSPoint(x: cx - outer, y: cy), controlPoint1: NSPoint(x: cx - inner, y: cy - inner), controlPoint2: NSPoint(x: cx - inner, y: cy - inner))
+            spark.curve(to: NSPoint(x: cx, y: cy + outer), controlPoint1: NSPoint(x: cx - inner, y: cy + inner), controlPoint2: NSPoint(x: cx - inner, y: cy + inner))
+            spark.close()
+            spark.fill()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
     private func showBubblePanel(frame: CGRect, level: NSWindow.Level) {
         let shouldAnimate = !CommandLine.arguments.contains("--verify") && !reduceMotion && !bubble.isVisible
         bubbleVisibleTarget = true
         bubble.setFrame(frame, display: true)
         bubble.level = level
         if shouldAnimate {
-            bubble.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0
+                bubble.animator().alphaValue = 0
+            }
             bubble.orderFrontRegardless()
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.16
@@ -252,7 +302,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 bubble.animator().alphaValue = 1
             }
         } else {
-            bubble.alphaValue = 1
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0
+                bubble.animator().alphaValue = 1
+            }
             bubble.orderFrontRegardless()
         }
     }
@@ -261,7 +314,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bubbleVisibleTarget = false
         guard bubble.isVisible else { return }
         if immediate || CommandLine.arguments.contains("--verify") || reduceMotion {
-            bubble.alphaValue = 1
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0
+                bubble.animator().alphaValue = 1
+            }
             bubble.orderOut(nil)
             return
         }
@@ -331,7 +387,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         prefs.set(clamped, forKey: "size")
         position(point)
         if model.asleep || model.pose == .working || model.pose == .sleeping {
-            if visible && !paused && !model.asleep { model.update(now) }
+            if effectiveVisible && !paused && !model.asleep { model.update(now) }
             render()
         } else {
             reset()

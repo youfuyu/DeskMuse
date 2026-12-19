@@ -556,6 +556,7 @@ final class AIChatSession: ObservableObject {
     @Published var copiedCodeBlockKey: String?
     @Published var isNearBottom = true
     @Published var focusTrigger: Int = 0
+    @Published var composerHeight: CGFloat = 36
 
     let store: AIConfigStore
     private let transport: any AITransport
