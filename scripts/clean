@@ -1,16 +1,24 @@
 #!/bin/zsh
-# Clean local build artifacts AND prune stale macOS Launch Services registrations,
-# preserving user pose backups (.build/pack-backups/) and pinning /Applications/DeskMuse.app
-# as the sole canonical installation.
+# Generic macOS build artifact cleaner & Launch Services deduplicator.
+# Auto-detects APP_NAME and BUNDLE_ID from Info.plist; adjust the config block below for other repos.
 set -euo pipefail
 setopt nullglob dotglob
 
 root="${0:A:h:h}"
 cd "$root"
 
+# === Project Config (customize only this block when copying to another macOS project) ===
+INFO_PLIST="${INFO_PLIST:-$root/Info.plist}"
+APP_NAME="${APP_NAME:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$INFO_PLIST" 2>/dev/null || basename "$root")}"
+BUNDLE_ID="${BUNDLE_ID:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO_PLIST" 2>/dev/null || true)}"
+LEGACY_BUNDLE_IDS=("local.deskmuse.DeskMuse" "local.deskmuse.MintPet")
+TMP_PREFIXES=("${APP_NAME}-build-" "${APP_NAME}-release-")
+PRESERVE_BUILD_SUBDIRS=("pack-backups")
+CANONICAL_APP="/Applications/${APP_NAME}.app"
+USER_DUPLICATE_APP="$HOME/Applications/${APP_NAME}.app"
+# ========================================================================================
+
 LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-SYS_APP="/Applications/DeskMuse.app"
-USER_APP="$HOME/Applications/DeskMuse.app"
 
 quiet=0
 clean_all=0
@@ -35,13 +43,33 @@ unregister_bundle() {
     "$LSREG" -u "$target" >/dev/null 2>&1 || true
 }
 
+is_preserved_subdir() {
+    local name="$1"
+    local keep
+    for keep in "${PRESERVE_BUILD_SUBDIRS[@]}"; do
+        [[ "$name" == "$keep" ]] && return 0
+    done
+    return 1
+}
+
+matches_known_bundle_id() {
+    local candidate="$1"
+    [ -n "$candidate" ] || return 1
+    [[ -n "$BUNDLE_ID" && "$candidate" == "$BUNDLE_ID" ]] && return 0
+    local legacy
+    for legacy in "${LEGACY_BUNDLE_IDS[@]}"; do
+        [[ "$candidate" == "$legacy" ]] && return 0
+    done
+    return 1
+}
+
 cleaned=()
 
-# 1) Remove local SwiftPM build cache under .build/, preserving .build/pack-backups/
+# 1) Remove local SwiftPM build cache under .build/, preserving whitelisted subdirs
 if [ -d ".build" ]; then
     for entry in .build/*; do
         name="${entry:t}"
-        [[ "$name" == "pack-backups" ]] && continue
+        is_preserved_subdir "$name" && continue
         rm -rf "$entry"
         cleaned+=("$entry")
     done
@@ -89,48 +117,65 @@ fi
 # 4) Unregister and remove leftover temporary build/release scratch directories
 tmp_base="${TMPDIR:-/tmp}"
 tmp_base="${tmp_base%/}"
-for dir in "$tmp_base"/DeskMuse-build-* "$tmp_base"/DeskMuse-release-*; do
-    [ -d "$dir" ] || continue
-    if (( quiet && !clean_all )); then
-        # Skip directories touched in the last 60 seconds in case a parallel build is active
-        if [ -n "$(find "$dir" -maxdepth 0 -mmin -1 2>/dev/null)" ]; then
-            continue
+for prefix in "${TMP_PREFIXES[@]}"; do
+    for dir in "$tmp_base"/"${prefix}"*; do
+        [ -d "$dir" ] || continue
+        if (( quiet && !clean_all )); then
+            # Skip directories touched in the last 60 seconds in case a parallel build is active
+            if [ -n "$(find "$dir" -maxdepth 0 -mmin -1 2>/dev/null)" ]; then
+                continue
+            fi
         fi
-    fi
-    unregister_bundle "$dir/DeskMuse.app"
-    unregister_bundle "$dir/dmg-root/DeskMuse.app"
-    rm -rf "$dir"
-    cleaned+=("$dir")
+        for nested_app in "$dir"/*.app "$dir"/*/*.app; do
+            unregister_bundle "$nested_app"
+        done
+        rm -rf "$dir"
+        cleaned+=("$dir")
+    done
 done
 
-# 5) Ensure no duplicate copy lingers in ~/Applications when /Applications/DeskMuse.app exists
-if [ -d "$SYS_APP" ] && [ -d "$USER_APP" ] && [ ! -L "$USER_APP" ]; then
-    bid="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$USER_APP/Contents/Info.plist" 2>/dev/null || true)"
-    if [[ "$bid" == "io.github.youfuyu.DeskMuse" || "$bid" == "local.deskmuse.DeskMuse" ]]; then
-        unregister_bundle "$USER_APP"
-        rm -rf "$USER_APP"
-        cleaned+=("$USER_APP")
+# 5) Ensure no duplicate copy lingers in ~/Applications when /Applications/<App>.app exists
+if [ -d "$CANONICAL_APP" ] && [ -d "$USER_DUPLICATE_APP" ] && [ ! -L "$USER_DUPLICATE_APP" ]; then
+    bid="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$USER_DUPLICATE_APP/Contents/Info.plist" 2>/dev/null || true)"
+    if matches_known_bundle_id "$bid"; then
+        unregister_bundle "$USER_DUPLICATE_APP"
+        rm -rf "$USER_DUPLICATE_APP"
+        cleaned+=("$USER_DUPLICATE_APP")
     fi
 fi
 
-# 6) Prune stale Launch Services entries for DeskMuse (temp build paths, unmounted DMGs, legacy IDs)
-#    and pin /Applications/DeskMuse.app as the single authoritative registration.
+# 6) Prune stale Launch Services entries across the machine (DerivedData, temp builds,
+#    mounted DMGs, ~/Downloads copies, old bundle IDs) without deleting non-build user files,
+#    then pin /Applications/<App>.app as the single authoritative registration.
 ls_pruned=0
 if [ -x "$LSREG" ] && command -v python3 >/dev/null 2>&1; then
-    stale_paths=("${(@f)$(python3 - "$LSREG" "$SYS_APP" <<'PY'
+    target_ids=()
+    [ -n "$BUNDLE_ID" ] && target_ids+=("$BUNDLE_ID")
+    target_ids+=("${LEGACY_BUNDLE_IDS[@]}")
+
+    stale_paths=("${(@f)$(python3 - "$LSREG" "$CANONICAL_APP" "${target_ids[@]}" <<'PY'
 import os, re, subprocess, sys
 
-lsreg, sys_app = sys.argv[1], sys.argv[2]
-sys_exists = os.path.isdir(sys_app)
-target_ids = {
-    "io.github.youfuyu.DeskMuse",
-    "local.deskmuse.DeskMuse",
-    "local.deskmuse.MintPet",
-}
+lsreg, canonical_app = sys.argv[1], sys.argv[2]
+target_ids = {x for x in sys.argv[3:] if x}
+if not target_ids:
+    sys.exit(0)
+canonical_exists = os.path.isdir(canonical_app)
 
 proc = subprocess.run([lsreg, "-dump"], capture_output=True, text=True)
 if proc.returncode != 0:
     sys.exit(0)
+
+ephemeral_markers = (
+    "/DerivedData/",
+    "/Build/Products/",
+    "/var/folders/",
+    "/tmp/",
+    "/Volumes/",
+    "/.build/",
+    "/dist/",
+    "/target/",
+)
 
 seen = set()
 for block in re.split(r"-{20,}", proc.stdout):
@@ -141,12 +186,10 @@ for block in re.split(r"-{20,}", proc.stdout):
     if not path_m:
         continue
     path = path_m.group(1).strip()
-    if path == sys_app:
+    if path == canonical_app:
         continue
-    # Always prune non-existent ghost paths, temp/staging builds, and mounted DMG volumes;
-    # when /Applications/DeskMuse.app exists, prune every non-canonical copy as well.
-    is_temp = ("/DeskMuse-build-" in path or "/DeskMuse-release-" in path or path.startswith("/Volumes/"))
-    if sys_exists or is_temp or not os.path.exists(path):
+    is_ephemeral = any(m in path for m in ephemeral_markers)
+    if canonical_exists or is_ephemeral or not os.path.exists(path):
         if path not in seen:
             seen.add(path)
             print(path)
@@ -157,14 +200,14 @@ PY
         unregister_bundle "$stale"
         ls_pruned=$((ls_pruned + 1))
     done
-    if [ -d "$SYS_APP" ]; then
-        "$LSREG" -f "$SYS_APP" >/dev/null 2>&1 || true
+    if [ -d "$CANONICAL_APP" ]; then
+        "$LSREG" -f "$CANONICAL_APP" >/dev/null 2>&1 || true
     fi
 fi
 
 if (( ${#cleaned[@]} > 0 || ls_pruned > 0 )); then
     if (( quiet )); then
-        msg="DeskMuse post-commit: 已自动清理"
+        msg="${APP_NAME} post-commit: 已自动清理"
         (( ${#cleaned[@]} > 0 )) && msg+=" ${#cleaned[@]} 项本地构建产物"
         (( ls_pruned > 0 )) && msg+=" ${ls_pruned} 条 Launch Services 残留记录"
         echo "$msg"
@@ -176,10 +219,10 @@ if (( ${#cleaned[@]} > 0 || ls_pruned > 0 )); then
             done
         fi
         if (( ls_pruned > 0 )); then
-            echo "已从 Launch Services 注销 ${ls_pruned} 条历史/临时 DeskMuse 记录。"
+            echo "已从 Launch Services 注销 ${ls_pruned} 条非正式/临时 ${APP_NAME} 记录。"
         fi
-        if [ -d "$SYS_APP" ]; then
-            echo "已刷新唯一安装路径：$SYS_APP"
+        if [ -d "$CANONICAL_APP" ]; then
+            echo "已刷新唯一安装路径：$CANONICAL_APP"
         fi
     fi
 elif (( !quiet )); then

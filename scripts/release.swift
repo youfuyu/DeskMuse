@@ -66,8 +66,6 @@ func buildRelease() throws {
     let fm = FileManager.default
     let env = ProcessInfo.processInfo.environment
 
-    let work = fm.temporaryDirectory.appendingPathComponent("DeskMuse-release-" + UUID().uuidString)
-    try fm.createDirectory(at: work, withIntermediateDirectories: false)
     let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     func unregisterBundle(_ url: URL) {
         guard fm.fileExists(atPath: lsregister) else { return }
@@ -79,6 +77,23 @@ func buildRelease() throws {
         try? proc.run()
         proc.waitUntilExit()
     }
+    if let entries = try? fm.contentsOfDirectory(
+        at: fm.temporaryDirectory,
+        includingPropertiesForKeys: [.contentModificationDateKey],
+        options: [.skipsHiddenFiles]
+    ) {
+        let cutoff = Date().addingTimeInterval(-300)
+        for dir in entries where dir.lastPathComponent.hasPrefix("DeskMuse-release-") {
+            let modified = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if modified < cutoff {
+                unregisterBundle(dir.appendingPathComponent("DeskMuse.app"))
+                unregisterBundle(dir.appendingPathComponent("dmg-root/DeskMuse.app"))
+                try? fm.removeItem(at: dir)
+            }
+        }
+    }
+    let work = fm.temporaryDirectory.appendingPathComponent("DeskMuse-release-" + UUID().uuidString)
+    try fm.createDirectory(at: work, withIntermediateDirectories: false)
     defer {
         unregisterBundle(work.appendingPathComponent("DeskMuse.app"))
         unregisterBundle(work.appendingPathComponent("dmg-root/DeskMuse.app"))

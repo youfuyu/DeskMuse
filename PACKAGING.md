@@ -1,37 +1,48 @@
-# macOS 单应用构建、清理与防错开指南（可复用方案）
+# macOS Single-App Build, Cleanup & Launch Hygiene Guide
 
-本文档沉淀了 DeskMuse 在 macOS 本地开发、测试与 DMG 分发场景下的一套 **“防多份 App 残留 / 防 Launch Services 认错路径 / 防误双击双开”** 工程方案，供本仓库维护者及**其他 macOS 项目 / AI Agent** 直接复用。
+> **通用工程方案（项目无关）**：适用于任意 macOS 桌面应用（**SwiftPM / Xcode / Tauri / Electron / Flutter**）。  
+> 目标：确保本机磁盘与 macOS Launch Services 注册表中**始终只有 `/Applications/<APP_NAME>.app` 一份权威程序**，彻底避免 Spotlight 开错版本、出现重复登录项、或误双击导致双开。
+
+---
+
+## 给 AI Agent 的一键接入步骤（SOP）
+
+如果你是接手任意 macOS 仓库的 AI Agent，按以下 5 步直接落地，无需向用户反复询问细节：
+
+1. **自动识别项目元信息**：
+   - `APP_NAME` & `BUNDLE_ID`：依次检查 `Info.plist`（`CFBundleName` / `CFBundleIdentifier`）、`*.xcodeproj/project.pbxproj`、`src-tauri/tauri.conf.json`（`productName` / `identifier`）或 `package.json`（`build.appId`）。
+   - 收集曾使用过的旧 Bundle ID（若有）填入 `LEGACY_BUNDLE_IDS`。
+2. **落地第 1 层（构建期隔离与注销）**：
+   - 测试/校验脚本在系统临时目录组装 `.app`，默认只验证不安装；显式 `--install` 才安装到 `/Applications/<APP_NAME>.app`。
+   - 构建脚本启动时清扫上次强杀遗留的临时目录（`lsregister -u` + 删除），结束 `defer`/`trap` 中**先 `lsregister -u` 再删除临时目录**。
+   - 在 `.gitignore` 中加入 `*.app/` 及对应技术栈构建目录（`.build/`、`build/`、`dist/`、`target/`）。
+3. **落地第 2 层（清理脚本与 `post-commit` 自动钩子）**：
+   - 在仓库添加配置驱动的 `scripts/clean` 与 `.githooks/post-commit`，执行 `chmod +x` 并启用 `git config core.hooksPath .githooks`。
+4. **落地第 3 层（运行期护栏）**：
+   - 在应用入口加入单实例互斥（重开时通知/唤醒已有实例，特别适配 `LSUIElement` 菜单栏应用）及 `/Volumes/`、`/AppTranslocation/` 挂载卷安装引导（测试/无头自检模式下跳过）。
+5. **运行末尾的 4 条验证命令**：确认 Launch Services 仅剩唯一 `/Applications/<APP_NAME>.app`。
 
 ---
 
 ## 为什么 macOS 容易“认出多个 App 并打开错”？
 
-即使手动删除了项目里的 `.app` 或临时构建目录，macOS 仍常见 3 个隐患：
-
-1. **Launch Services 数据库残留幽灵记录**：本地测试或打包在 `/var/folders/.../build-*/Foo.app` 组装并运行一次 `--verify` 后，系统 `lsregister` 会把临时路径登记到正式 `CFBundleIdentifier` 下。目录删除后，旧记录仍可能滞留在 Launch Services 索引中，导致 Spotlight、`open -b`、URL Scheme 或登录项指向过期路径。
-2. **多安装路径并存**：开发脚本装到 `~/Applications/Foo.app`，而用户又从 GitHub Releases 下载 `.dmg` 拖到 `/Applications/Foo.app`，磁盘同时存在两份同 Bundle ID 的程序，极易开错版本或双开抢占 IPC 端口。
-3. **运行期缺少单实例与只读卷保护**：用户从挂载的 `/Volumes/Foo 1.x/Foo.app` 直接双击、或在已运行时再次点击图标，如果没有运行期护栏，就会拉起第二个进程或从只读镜像里运行。
-
----
-
-## 三层防线总览
-
-| 层级 | 触发时机 | 核心动作 | 本仓库参考实现 |
-| --- | --- | --- | --- |
-| **1. 构建期注销** | `scripts/test` / `scripts/release` / `scripts/install.swift` 退出前 | 临时目录内构建；销毁临时 `.app` **前**先 `lsregister -u` 注销；默认验证不安装 | [scripts/deliver.swift](scripts/deliver.swift)、[scripts/release.swift](scripts/release.swift)、[scripts/install.swift](scripts/install.swift) |
-| **2. 清理期钉死** | 手动 `scripts/clean` 或每次 `git commit` 后（`.githooks/post-commit`） | 清 `.build/`（保留用户备份）、清 `dist/` 与临时目录、清重复 `~/Applications` 副本、扫描 `lsregister -dump` 注销一切非 `/Applications` 的幽灵记录、最后 `lsregister -f /Applications/DeskMuse.app` 钉死唯一入口 | [scripts/clean](scripts/clean)、[.githooks/post-commit](.githooks/post-commit) |
-| **3. 运行期护栏** | App 启动（`applicationDidFinishLaunching`，跳过 `--verify`） | 同 Bundle ID 单实例互斥（唤醒已有实例并退出重复进程）；检测 `/Volumes/` 或 `AppTranslocation` 路径并引导安装到 `/Applications` | [Sources/App.swift](Sources/App.swift)（`LaunchGuard`） |
+| 根因 | 常见触发场景 | 后果 |
+| --- | --- | --- |
+| **Launch Services 幽灵记录** | Xcode `DerivedData/Build/Products/`、SwiftPM 临时目录、Tauri `target/`、Electron `dist/`、挂载的 `.dmg` 卷，只要系统扫到或运行过一次 `.app`，`lsregister` 就会登记路径 | 即使目录删了，Spotlight / `open -b` / URL Scheme 仍可能指到旧路径或报错 |
+| **双安装路径并存** | 开发脚本装进 `~/Applications/`，用户从 DMG 拖进 `/Applications/` | 磁盘存在两份同 Bundle ID 程序，极易版本错乱或抢占 IPC 端口 |
+| **运行期缺少单实例与只读卷保护** | 用户在 App 运行时再次双击图标，或直接从 `/Volumes/<App>/` 镜像窗口启动 | 双开多实例、无 Dock 图标的菜单栏 App 点了像没反应、只读卷导致更新与自启失效 |
+| **签名身份漂移（ad-hoc）** | 每次重新编译使用临时 ad-hoc 签名，CDHash 每次都变 | 依赖 TCC（辅助功能/屏幕录制）或 `SMAppService` 登录项的应用会被系统当成“另一个 App”，出现权限失效或灰色重复项 |
 
 ---
 
-## 第 1 层：构建期规范（Build-time Hygiene）
+## 第 1 层：构建期隔离与注销（Build-time Hygiene）
 
-1. **绝不在仓库内组装 `.app`**
-   - 测试与打包脚本统一在 `FileManager.default.temporaryDirectory` 下创建独立临时目录（如 `DeskMuse-build-<UUID>`），并在 `.gitignore` 中加入 `*.app/`、`.build/`、`dist/`。
-2. **测试默认不安装**
-   - `scripts/test` 仅完成编译、单元测试、资源校验、代码签名和 `--verify` 自检；正式安装统一通过 GitHub Releases `.dmg` 拖入 `/Applications`。只有显式传入 `--install` 时才本地覆盖安装到 `/Applications/<App>.app`。
-3. **销毁临时 `.app` 前先注销 Launch Services**
-   - 在 Swift 脚本的 `defer` 中，**先**执行 `lsregister -u` **再** `removeItem`：
+### 通用原则
+- **不在仓库根目录或追踪路径组装 `.app`**；使用 `$TMPDIR/<APP_NAME>-build-<UUID>` 或受忽略的构建目录。
+- **测试脚本默认只验证、不安装**：日常通过正式 `.dmg` 拖入 `/Applications/<APP_NAME>.app`；仅显式传 `--install` 时才覆盖安装到 `/Applications/<APP_NAME>.app`。
+- **启动清残 + 退出注销闭环**：因为 `SIGKILL` / 断电会跳过退出清理，每次构建启动时先清扫早于 5 分钟的同前缀残留目录并 `lsregister -u`；退出前在 `defer` / `trap EXIT` 里**先 `lsregister -u <temp.app>` 再 `rm -rf`**。
+
+### Swift 构建脚本模板
 
 ```swift
 let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
@@ -47,39 +58,82 @@ func unregisterBundle(_ url: URL) {
     proc.waitUntilExit()
 }
 
+// 1) 启动时清理历史异常残留（>5 分钟）
+if let entries = try? FileManager.default.contentsOfDirectory(
+    at: FileManager.default.temporaryDirectory,
+    includingPropertiesForKeys: [.contentModificationDateKey],
+    options: [.skipsHiddenFiles]
+) {
+    let cutoff = Date().addingTimeInterval(-300)
+    for dir in entries where dir.lastPathComponent.hasPrefix("<APP_NAME>-build-") {
+        let mtime = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+        if mtime < cutoff {
+            unregisterBundle(dir.appendingPathComponent("<APP_NAME>.app"))
+            try? FileManager.default.removeItem(at: dir)
+        }
+    }
+}
+
+// 2) 本次构建退出前先注销再删目录
 defer {
-    unregisterBundle(work.appendingPathComponent("DeskMuse.app"))
+    unregisterBundle(work.appendingPathComponent("<APP_NAME>.app"))
     try? FileManager.default.removeItem(at: work)
 }
 ```
 
+### Shell（Xcode / Tauri / Electron）`trap` 模板
+
+```zsh
+LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+cleanup() {
+    [ -x "$LSREG" ] && "$LSREG" -u "$TEMP_BUILD_DIR/<APP_NAME>.app" >/dev/null 2>&1 || true
+    rm -rf "$TEMP_BUILD_DIR"
+}
+trap cleanup EXIT INT TERM
+```
+
 ---
 
-## 第 2 层：自动清理与 Launch Services 去重（Clean-time & Git Hook）
+## 第 2 层：配置化清理与 `post-commit` 自动钩子（Clean-time Hygiene）
 
-### 启用受版本控制的 `post-commit` 钩子
+### 设计原则
+1. **顶部参数自动探测**：默认从 `Info.plist` 读取 `APP_NAME` 与 `BUNDLE_ID`，其余配置（历史旧 ID、保留子目录、临时目录前缀）集中放在文件顶部 8 行，脚本主体零硬编码。
+2. **只删构建产物，不误删用户文件**：
+   - 删除仓库内构建产物（`.build/` 除白名单子目录、`dist/*.app` / `.dmg` / `.zip`、`build/`、`target/`）、临时构建目录、以及与 `/Applications/<APP_NAME>.app` 重复的 `~/Applications/<APP_NAME>.app`（核验 Bundle ID 后才删）；
+   - 对于 `~/Downloads/`、`/Volumes/`、`DerivedData/` 里的同名包，**只从 Launch Services 注销（`-u`）不乱删用户文件**。
+3. **精准块解析，绝不用全局重建**：
+   - 解析 `lsregister -dump` 时按分隔线分块，**只匹配本应用白名单 Bundle ID**，逐条 `-u` 注销所有非 `/Applications/<APP_NAME>.app` 的记录，最后执行 `lsregister -f /Applications/<APP_NAME>.app` 钉死唯一权威入口。
+   - **禁止**使用 `lsregister -kill -r ...`（会重置整机所有 App 的文件关联且耗时极长）。
 
-将钩子放在仓库的 `.githooks/post-commit` 中（而不是不可提交的 `.git/hooks/`），新克隆仓库后执行一次即可生效：
+### 托管 Git `post-commit` 钩子
+
+将钩子提交到 `.githooks/post-commit`（所有协作者与新克隆仓库均可复用）：
+
+```zsh
+#!/bin/zsh
+set -eu
+root="$(git rev-parse --show-toplevel)"
+if [ -x "$root/scripts/clean" ]; then
+    "$root/scripts/clean" --quiet
+fi
+```
+
+每个克隆仓库只需执行一次即可激活：
 
 ```sh
 git config core.hooksPath .githooks
 ```
 
-`.githooks/post-commit` 在每次 `git commit` 后静默运行 `scripts/clean --quiet`：
-
-1. 清理 `.build/` 中的编译产物（若项目有数据备份子目录如 `.build/pack-backups/`，按白名单跳过保留；目录为空时连 `.build/` 一并删除）。
-2. 清理项目根目录与 `dist/` 中的 `.app`、`.dmg`、`.zip`、`release-*`、`SHA256SUMS.txt` 与 `__pycache__`（删除任何 `.app` 前先 `lsregister -u`）。
-3. 清理系统 `$TMPDIR` 中残留的临时构建目录（静默模式下跳过 60 秒内刚写入的目录，避免影响并发构建）。
-4. 当 `/Applications/<App>.app` 存在时，核验 `~/Applications/<App>.app` 的 `CFBundleIdentifier` 确属本应用后，先 `lsregister -u` 再删除重复副本。
-5. **精准清理 Launch Services 幽灵记录**：解析 `lsregister -dump`（按 `----` 块分割，仅匹配本应用的正式及历史 Bundle ID，绝不误伤其他软件），把所有路径不等于 `/Applications/<App>.app` 的残留记录逐条 `lsregister -u` 注销，最后用 `lsregister -f /Applications/<App>.app` 强制刷新唯一权威路径。
-
-> 注意：**不要**运行全局重建命令 `lsregister -kill -r ...`（会影响整机所有应用的默认打开方式且耗时很长），始终只对本应用 Bundle ID 的冗余路径执行精准 `-u`，再对唯一权威路径执行 `-f`。
-
 ---
 
 ## 第 3 层：运行期护栏（Runtime LaunchGuard）
 
-即使磁盘与注册表已经很干净，用户仍可能再次双击图标或直接从 `.dmg` 窗口启动。在 `applicationDidFinishLaunching`（非自动化 `--verify` 模式下）加入以下两道轻量护栏：
+### 原生 macOS（Swift / AppKit）
+
+核心要点：
+1. **单实例互斥 + 菜单栏 App 重开有反馈**：普通 `existing.activate()` 对 `LSUIElement = true`（无 Dock 图标、常驻后台）的应用没有视觉反馈；新进程退出前通过 `DistributedNotificationCenter` 发送零负载 `<bundleID>.reopen` 通知，老进程收到后（及标准 `applicationShouldHandleReopen` 回调中）主动显示主窗口/气泡。
+2. **DMG 挂载卷与 App Translocation 提醒**：检测路径是否以 `/Volumes/` 开头或包含 `/AppTranslocation/`，弹窗引导拖入 `/Applications`，同时保留“仍要继续运行”次按钮不阻断高级用户。
+3. **自动化自检豁免**：无头测试 / `--verify` 模式下跳过单实例与弹窗检查。
 
 ```swift
 enum LaunchGuard {
@@ -93,43 +147,54 @@ enum LaunchGuard {
             !$0.isTerminated && $0.processIdentifier != currentPID
         }
     }
+
+    static func reopenNotificationName(bundleID: String?) -> Notification.Name? {
+        guard let bundleID, !bundleID.isEmpty else { return nil }
+        return Notification.Name("\(bundleID).reopen")
+    }
+
+    static func notifyExistingInstanceAndActivate(_ existing: NSRunningApplication, bundleID: String?) {
+        if let name = reopenNotificationName(bundleID: bundleID) {
+            DistributedNotificationCenter.default().postNotificationName(
+                name, object: nil, userInfo: nil, deliverImmediately: true
+            )
+        }
+        existing.activate()
+    }
 }
 ```
 
-启动时按顺序检查：
-1. **单实例互斥**：若 `otherRunningInstance` 非空，激活已有实例并立即 `NSApp.terminate(nil)`，避免双开或抢占 Mach IPC / 单例端口。
-2. **只读卷与隔离路径提醒**：若 `isUninstalledVolumeOrTranslocated(Bundle.main.bundlePath)` 为真，弹窗提示拖入 `/Applications` 后再打开（默认按钮打开 `/Applications` 并退出，次按钮保留“仍要继续运行”兜底）。
+### 跨框架等价实现
+- **Electron**：使用 `app.requestSingleInstanceLock()` + 监听 `second-instance` 事件唤起主窗；通过 `app.isInApplicationsFolder()`（或检查 `process.execPath` 是否在 `/Volumes/` / `/AppTranslocation/`）提示安装。
+- **Tauri v2**：启用官方 `tauri-plugin-single-instance`，在回调里 `window.show()` + `window.set_focus()`；在 `setup` 中检查 `std::env::current_exe()` 路径。
 
 ---
 
-## Agent 自检与复用到其他项目清单
+## 签名稳定性、TCC 权限与登录项（BTM）避坑
 
-### 一键自检命令（验证当前机器是否只剩唯一干净安装）
+| 签名方式 | CDHash 稳定性 | 适用场景 | 注意事项 |
+| --- | --- | --- | --- |
+| **Ad-hoc（`--sign -`）** | 每次编译都会变化 | 无敏感权限（无需辅助功能/屏幕录制）的纯本地工具或个人开源项目 | 若应用申请了 TCC 权限，重编后常需重新勾选；切换 Bundle ID 后旧 BTM 登录项会在系统设置残留一条已禁用的历史记录（不建议跑 `sfltool resetbtm`，会清掉整机其他软件登录项） |
+| **固定本地自签证书**（Keychain 自建 Code Signing 证书） | **稳定不变** | 本地自用且需要辅助功能/屏幕录制权限或稳定 `SMAppService` 登录项 | 用“钥匙串访问 → 证书助理 → 创建证书（代码签名）”建一张个人证书，构建时 `--sign "My Local Dev Cert"`，可彻底避免重编掉权限 |
+| **Apple Developer ID + Notarization** | **稳定且全球可信** | 公开发布给外部用户 | 需要 Apple Developer 账号，配合 `codesign --options runtime --timestamp` + `notarytool` + `stapler` |
+
+---
+
+## 4 条通用一键验证命令
+
+将 `<APP_NAME>`、`<BUNDLE_ID>` 替换为目标项目值运行：
 
 ```sh
-# 1. 检查 Launch Services 中本应用是否只剩唯一一条 /Applications 记录
+# 1. Launch Services 中仅剩唯一一条 /Applications/<APP_NAME>.app
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -dump \
-  | grep -E "path:.*DeskMuse\.app|identifier:.*DeskMuse"
+  | grep -E "path:.*<APP_NAME>\.app|identifier:.*<BUNDLE_ID>"
 
-# 2. 检查 /Applications 与 ~/Applications 是否只有一份程序
-ls -ld /Applications/DeskMuse.app ~/Applications/DeskMuse.app 2>&1
+# 2. 磁盘上仅 /Applications/<APP_NAME>.app 存在，无 ~/Applications 重复副本
+ls -ld "/Applications/<APP_NAME>.app" "$HOME/Applications/<APP_NAME>.app" 2>&1
 
-# 3. 检查系统临时构建目录是否清空
-ls -d "${TMPDIR%/}"/DeskMuse-build-* "${TMPDIR%/}"/DeskMuse-release-* 2>/dev/null || echo "OK: temp clean"
+# 3. 系统临时目录无残留构建目录
+ls -d "${TMPDIR%/}"/<APP_NAME>-build-* "${TMPDIR%/}"/<APP_NAME>-release-* 2>/dev/null || echo "OK: temp clean"
 
-# 4. 检查本仓库 Git post-commit 自动清理钩子是否启用
+# 4. 仓库已启用受版本控制的 post-commit 清理钩子
 git config --get core.hooksPath
 ```
-
-预期结果：
-- 第 1 条只出现 `path: /Applications/DeskMuse.app` 和正式 `identifier`；
-- 第 2 条仅 `/Applications/DeskMuse.app` 存在、`~/Applications/DeskMuse.app` 不存在；
-- 第 3 条输出 `OK: temp clean`；
-- 第 4 条输出 `.githooks`。
-
-### 复用到其他 macOS 项目只需改 3 处
-
-其他 Agent 把本方案搬到新项目时，复制 [scripts/clean](scripts/clean)、[.githooks/post-commit](.githooks/post-commit) 与 `LaunchGuard` 后，只需替换：
-1. **应用路径**：`SYS_APP="/Applications/<YourApp>.app"` 与 `USER_APP="$HOME/Applications/<YourApp>.app"`；
-2. **Bundle ID 白名单**：`scripts/clean` 中的 `target_ids`（填写正式 Bundle ID 及曾经用过的旧 Bundle ID）；
-3. **临时目录前缀**：`DeskMuse-build-*` / `DeskMuse-release-*` 替换为你的项目临时构建前缀，并按需保留 `.build/` 下需要豁免的数据子目录。

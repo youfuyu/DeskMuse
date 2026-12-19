@@ -210,4 +210,6 @@ import Foundation
     #expect(!LaunchGuard.isUninstalledVolumeOrTranslocated("/Users/demo/Applications/DeskMuse.app"))
     #expect(LaunchGuard.otherRunningInstance(bundleID: nil, currentPID: 1) == nil)
     #expect(LaunchGuard.otherRunningInstance(bundleID: "", currentPID: 1) == nil)
+    #expect(LaunchGuard.reopenNotificationName(bundleID: "io.github.example.App")?.rawValue == "io.github.example.App.reopen")
+    #expect(LaunchGuard.reopenNotificationName(bundleID: "") == nil)
 }

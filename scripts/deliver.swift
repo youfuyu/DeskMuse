@@ -16,8 +16,6 @@ func deliver() throws {
     let shouldInstall = flags.contains("--install")
 
     let fm = FileManager.default
-    let work = fm.temporaryDirectory.appendingPathComponent("DeskMuse-build-" + UUID().uuidString)
-    try fm.createDirectory(at: work, withIntermediateDirectories: false)
     let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     func unregisterBundle(_ url: URL) {
         guard fm.fileExists(atPath: lsregister) else { return }
@@ -29,6 +27,23 @@ func deliver() throws {
         try? proc.run()
         proc.waitUntilExit()
     }
+    // Sweep stale scratch dirs left behind by any earlier SIGKILL/crash (>5m old).
+    if let entries = try? fm.contentsOfDirectory(
+        at: fm.temporaryDirectory,
+        includingPropertiesForKeys: [.contentModificationDateKey],
+        options: [.skipsHiddenFiles]
+    ) {
+        let cutoff = Date().addingTimeInterval(-300)
+        for dir in entries where dir.lastPathComponent.hasPrefix("DeskMuse-build-") {
+            let modified = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if modified < cutoff {
+                unregisterBundle(dir.appendingPathComponent("DeskMuse.app"))
+                try? fm.removeItem(at: dir)
+            }
+        }
+    }
+    let work = fm.temporaryDirectory.appendingPathComponent("DeskMuse-build-" + UUID().uuidString)
+    try fm.createDirectory(at: work, withIntermediateDirectories: false)
     defer {
         // Always unregister the temporary .app from Launch Services before deleting it
         // so macOS never caches stale build paths under the production Bundle ID.

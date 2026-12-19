@@ -16,6 +16,24 @@ enum LaunchGuard {
             !$0.isTerminated && $0.processIdentifier != currentPID
         }
     }
+
+    /// Zero-payload notification name used by a duplicate launch to wake an existing LSUIElement instance.
+    static func reopenNotificationName(bundleID: String?) -> Notification.Name? {
+        guard let bundleID, !bundleID.isEmpty else { return nil }
+        return Notification.Name("\(bundleID).reopen")
+    }
+
+    static func notifyExistingInstanceAndActivate(_ existing: NSRunningApplication, bundleID: String?) {
+        if let name = reopenNotificationName(bundleID: bundleID) {
+            DistributedNotificationCenter.default().postNotificationName(
+                name,
+                object: nil,
+                userInfo: nil,
+                deliverImmediately: true
+            )
+        }
+        existing.activate()
+    }
 }
 
 @main @MainActor
@@ -97,7 +115,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 bundleID: Bundle.main.bundleIdentifier,
                 currentPID: ProcessInfo.processInfo.processIdentifier
             ) {
-                existing.activate()
+                LaunchGuard.notifyExistingInstanceAndActivate(existing, bundleID: Bundle.main.bundleIdentifier)
                 NSApp.terminate(nil)
                 return
             }
@@ -113,6 +131,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     NSApp.terminate(nil)
                     return
                 }
+            }
+            if let reopenName = LaunchGuard.reopenNotificationName(bundleID: Bundle.main.bundleIdentifier) {
+                DistributedNotificationCenter.default().addObserver(
+                    self,
+                    selector: #selector(handleReopenNotification(_:)),
+                    name: reopenName,
+                    object: nil
+                )
             }
             prefs.importPreviousSettings()
         }
@@ -371,6 +397,27 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.bubble.alphaValue = 1
             }
         })
+    }
+
+    @objc func handleReopenNotification(_ notification: Notification) {
+        handleReopen()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        handleReopen()
+        return true
+    }
+
+    func handleReopen() {
+        guard catalog != nil else { return }
+        if !visible {
+            togglePetVisibility()
+        } else {
+            panel.orderFrontRegardless()
+        }
+        if !paused && !model.asleep {
+            show(catalog.resolve(.greet))
+        }
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {

@@ -140,6 +140,7 @@ extension App {
     }
 
     func applicationWillTerminate(_ notification:Notification) {
+        DistributedNotificationCenter.default().removeObserver(self)
         globalHotkey.unregister()
         taskCenter.onChange = nil
         taskCenter.stop()
