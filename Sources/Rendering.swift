@@ -83,26 +83,11 @@ final class PetView: NSView {
         withLayers { overlay.contents = frame }
     }
 
-    var settings: () -> Void = {}
-    var openChat: () -> Void = {}
-    var openAISettings: () -> Void = {}
+    var contextMenuProvider: (() -> NSMenu)?
     override func rightMouseDown(with event:NSEvent) {
-        let menu = NSMenu()
-        let chat = NSMenuItem(title: "AI 对话…", action: #selector(triggerChat), keyEquivalent: "")
-        chat.target = self
-        menu.addItem(chat)
-        let aiSettings = NSMenuItem(title: "AI 模型设置…", action: #selector(triggerAISettings), keyEquivalent: "")
-        aiSettings.target = self
-        menu.addItem(aiSettings)
-        menu.addItem(.separator())
-        let expr = NSMenuItem(title: "表情设置…", action: #selector(triggerSettings), keyEquivalent: "")
-        expr.target = self
-        menu.addItem(expr)
+        guard let menu = contextMenuProvider?() else { return }
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
-    @objc private func triggerChat() { openChat() }
-    @objc private func triggerAISettings() { openAISettings() }
-    @objc private func triggerSettings() { settings() }
     var begin: () -> Void = {}
     var finish: (Bool) -> Void = {_ in}
     var doubleClick: (() -> Void)?

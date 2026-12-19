@@ -8,10 +8,13 @@ extension App {
         menuNeedsUpdate(menu)
         selectItem(menu.items.first!)
         precondition(settingsWindow?.isVisible == true)
-        precondition(settingsWindow?.title == "DeskMuse · 表情设置")
+        precondition(settingsWindow?.title == "DeskMuse · 设置")
         precondition(menu.items.last?.title == "退出 DeskMuse")
         precondition(Bundle.main.bundleIdentifier == "local.deskmuse.DeskMuse")
         precondition(Bundle.main.executableURL?.lastPathComponent == "DeskMuse")
+        let contextMenu = buildPetContextMenu()
+        precondition(contextMenu.items.contains { $0.representedObject as? String == "aiChat" })
+        precondition(contextMenu.items.contains { $0.representedObject as? String == "settings" })
         try! verifyPackages()
         try! verifyCodex()
         try! verifyAIChat(menu)
@@ -24,7 +27,11 @@ extension App {
         model.send(.sleep,at:now)
         render()
         func toggle(_ key:String) {
-            selectItem(menu.items.first { $0.representedObject as? String == key }!)
+            if key == "visible" {
+                togglePetVisibility()
+            } else {
+                setBoolPreference(key,!prefs.bool(forKey:key))
+            }
         }
         precondition(model.asleep && timer == nil)
         if !reduceMotion && animation.clips[.sleeping]?[.body] != nil {
@@ -81,10 +88,9 @@ extension App {
         show(.idea)
         if !reduceMotion && animation.clips[.idea]?[.blink] != nil { precondition(motion.deadline.isFinite) }
         for key in ["reduce","pause","visible"] {
-            let option = menu.items.first { $0.representedObject as? String == key }!
-            selectItem(option)
+            toggle(key)
             precondition(motion.deadline.isInfinite && motion.player.frame == nil)
-            selectItem(option)
+            toggle(key)
         }
         model.feedback = 0.25
         show(.idea)
@@ -94,7 +100,7 @@ extension App {
             precondition(model.pose == model.expressions.base && !bubble.isVisible)
             Task { @MainActor in
                 if !reduceMotion {
-                    await verifyGestures(menu)
+                    await verifyGestures()
                     if catalog.travel { await verifyTravel(menu) }
                 }
                 print("PASS: \(catalog.poses.count) menu poses, panel, hide, pass-through, pause, restore, motion controls, typing, sleep, wake, feedback timer")
@@ -104,9 +110,9 @@ extension App {
         }
     }
 
-    private func verifyGestures(_ menu:NSMenu) async {
+    private func verifyGestures() async {
         func toggle(_ key:String) {
-            selectItem(menu.items.first { $0.representedObject as? String == key }!)
+            setBoolPreference(key,!prefs.bool(forKey:key))
         }
         model.feedback = 3.5
         for pose in [Pose.happy,.idea] {
@@ -145,7 +151,7 @@ extension App {
     }
 
     private func verifyTravel(_ menu:NSMenu) async {
-        func choose(_ key:String) {
+        func chooseMenu(_ key:String) {
             menuNeedsUpdate(menu)
             let item = menu.items.first { $0.representedObject as? String == key }!
             precondition(item.isEnabled)
@@ -154,7 +160,7 @@ extension App {
         let origin = panel.frame.origin
         for key in ["turn","stroll"] {
             let start = now
-            choose(key)
+            chooseMenu(key)
             precondition(trip != nil && timer != nil && view.loopPose == nil)
             var directions = Set<String>()
             var distance:CGFloat = 0
@@ -169,7 +175,7 @@ extension App {
             if key == "turn" { precondition(distance == 0 && directions == ["turn"]) }
             else { precondition(distance > 0 && directions == ["left","right","turn"]) }
         }
-        choose("wander")
+        setBoolPreference("wander",true)
         let lastInteraction = model.last
         nextWalk = now + 0.05
         render()
@@ -181,12 +187,15 @@ extension App {
         view.begin()
         precondition(trip == nil && timer == nil)
         view.finish(true)
-        choose("wander")
+        setBoolPreference("wander",false)
         for key in ["stopTrip","pause","reduce","visible"] {
-            choose("turn")
-            choose(key)
+            chooseMenu("turn")
+            if key == "stopTrip" { chooseMenu("stopTrip") }
+            else if key == "visible" { togglePetVisibility() }
+            else { setBoolPreference(key,!prefs.bool(forKey:key)) }
             precondition(trip == nil)
-            if key != "stopTrip" { choose(key) }
+            if key == "visible" { togglePetVisibility() }
+            else if key != "stopTrip" { setBoolPreference(key,!prefs.bool(forKey:key)) }
         }
         print("PASS: turn in place, two-way walk, return to origin, auto walk, drag and menu interruption")
     }
@@ -203,25 +212,20 @@ extension App {
         let profile = CharacterInfo(version:1,id:"test-fixture",name:"测试角色",defaultPose:"custom",tasks:["job":task])
         try PackFiles.write(profile,to:demo.appendingPathComponent("character.json"))
         activate(try store.install(demo))
-        let menu = NSMenu()
-        menuNeedsUpdate(menu)
         precondition(catalog.poses.count == 1 && !catalog.travel && settingsWindow?.isVisible == true)
-        let tasks = menu.item(withTitle:"本地任务演示")!.submenu!
         for id in taskLibrary.definitions.keys {
-            precondition(tasks.item(withTitle:taskMapping.profiles[id]!.name)?.submenu != nil)
+            precondition(taskMapping.profiles[id] != nil)
         }
-        let commands = tasks.item(withTitle:"测试任务")!.submenu!
-        selectItem(commands.items.first!)
+        localTasks.send(TaskEvent(task:"job",run:"verify-job-1",action:.start))
         precondition(taskCenter.engine.foreground?.task == "job" && model.pose.rawValue == "custom")
-        let roles = menu.items.first(where:{$0.title.hasPrefix("角色 ·")})!.submenu!
-        selectItem(roles.items.first(where:{$0.representedObject as? String == "character:"+CharacterStore.builtinID})!)
+        activate(try store.load(CharacterStore.builtinID))
         precondition(catalog.info.id == original.info.id && taskCenter.engine.foreground?.task == "job" && model.pose == .working)
         let localRun = taskCenter.engine.foreground!.key.run
         let customTask = userTasks.appendingPathComponent("job")
         try FileManager.default.createDirectory(at:customTask,withIntermediateDirectories:true)
         let file = customTask.appendingPathComponent("task.json")
         try PackFiles.write(TaskProfile(name:"本地测试",working:"reading"),to:file)
-        selectItem(tasks.item(withTitle:"重新载入任务")!)
+        try reloadTasks()
         precondition(model.pose == .reading && taskCenter.engine.foreground?.key.run == localRun)
         try Data("{}".utf8).write(to:file)
         do { try reloadTasks(); preconditionFailure("Invalid task accepted") } catch is PackError {}
@@ -252,22 +256,22 @@ extension App {
         precondition(motion.gestureFrame == nil && view.showingOriginal)
         activate(try store.change(.idea,in:catalog,source:nil))
         precondition(catalog.replaced.isEmpty)
-        print("PASS: role switch, dynamic task menu, active task remapping, single pose override and restore")
+        print("PASS: role switch, active task remapping, single pose override and restore")
     }
 
     private func verifyAIChat(_ menu: NSMenu) throws {
         defer {
             chatWindow?.close()
-            aiSettingsWindow?.close()
             try? FileManager.default.removeItem(at: store.home)
         }
         menuNeedsUpdate(menu)
         let chatItem = menu.items.first { $0.representedObject as? String == "aiChat" }!
-        let settingsItem = menu.items.first { $0.representedObject as? String == "aiSettings" }!
         selectItem(chatItem)
         precondition(chatWindow?.isVisible == true && chatWindow?.title == "DeskMuse · AI 对话")
-        selectItem(settingsItem)
-        precondition(aiSettingsWindow?.isVisible == true && aiSettingsWindow?.title == "DeskMuse · AI 模型设置")
+        for tab in SettingsTab.allCases {
+            openSettings(tab: tab)
+            precondition(settingsWindow?.isVisible == true && settingsState?.selectedTab == tab)
+        }
 
         var providerA = AIProviderTemplate.openai.makeProfile()
         providerA.apiKey = "sk-verify-only"
@@ -304,6 +308,6 @@ extension App {
         aiTasks.cancel(run: "verify-chat-3")
         precondition(model.taskPose == nil && taskCenter.engine.runs.isEmpty)
         reset()
-        print("PASS: multi-provider AI chat/settings windows, 0600 config storage, emotion pose and concurrent bubble isolation")
+        print("PASS: unified settings center, multi-provider AI chat, 0600 storage, emotion pose and concurrent bubble isolation")
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import CodexBridge
 import DeskMuseTasks
 
 extension App {
@@ -33,7 +34,32 @@ extension App {
         }
     }
 
+    func saveClientHookConfig(_ config: ClientHookConfig) throws {
+        try hookStore.save(config)
+        hookConfig = config
+        codex.syncBindings()
+        syncSettingsUI()
+    }
+
+    func simulateClientHook(_ clientID: String) {
+        guard codex.isListening else { return }
+        let session = "demo-\(UUID().uuidString)"
+        let turn = "1"
+        if let thinking = CodexSignal.make(client: clientID, phase: .thinking, session: session, turn: turn) {
+            codex.receive(thinking, at: now)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            guard let self, let working = CodexSignal.make(client: clientID, phase: .working, session: session, turn: turn) else { return }
+            self.codex.receive(working, at: self.now)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [weak self] in
+            guard let self, let done = CodexSignal.make(client: clientID, phase: .completed, session: session, turn: turn) else { return }
+            self.codex.receive(done, at: self.now)
+        }
+    }
+
     func connectTaskSources() {
+        hookConfig = hookStore.load()
         taskCenter.onChange = { [weak self] update in
             guard let self else { return }
             let chatOutcome: ChatReplyOutcome?
@@ -74,6 +100,14 @@ extension App {
             self.syncAISettingsStateIfOpen(with: updated)
         }
         syncGlobalHotkey()
+        codex.routeEvent = { [weak self] clientID in
+            guard let self else { return (false, "work") }
+            let binding = self.hookConfig.binding(characterID: self.catalog.info.id, clientID: clientID)
+            return (binding.enabled, binding.taskID)
+        }
+        codex.onStateChanged = { [weak self] in
+            self?.bumpSettingsLiveRevision()
+        }
         codex.displayStatus = { [weak self] in
             guard let self else { return [:] }
             return ["pose":self.catalog.resolve(self.model.pose).rawValue,
@@ -87,6 +121,7 @@ extension App {
         taskCenter.disconnect(codex.sourceID)
         prefs.set(enabled,forKey:"codexEnabled")
         if enabled { taskCenter.connect(codex) }
+        syncSettingsUI()
     }
 
     func applicationWillTerminate(_ notification:Notification) {

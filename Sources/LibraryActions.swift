@@ -13,10 +13,9 @@ extension App {
         status.button?.toolTip = "DeskMuse · "+next.info.name
         reset()
         syncAICharacterContext()
-        if let window = settingsWindow, window.isVisible {
-            window.contentView = NSHostingView(rootView:settingsContent())
-        }
-        if chatWindow?.isVisible == true || aiSettingsWindow?.isVisible == true {
+        codex.syncBindings()
+        rebuildSettingsContentIfOpen()
+        if chatWindow?.isVisible == true {
             refreshChatWindowChrome()
         }
     }

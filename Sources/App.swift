@@ -17,15 +17,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ? UserDefaults(suiteName:"local.deskmuse.DeskMuse.verify")! : UserDefaults.standard
     let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
     var settingsWindow: NSWindow?
+    var settingsState: SettingsCenterState?
     var chatWindow: NSWindow?
-    var aiSettingsWindow: NSWindow?
-    var aiSettingsState: AISettingsState?
     var catalog: Catalog!
     var model = Behavior()
     let taskCenter = TaskCenter()
     let localTasks = LocalTaskSource()
     let aiTasks = AIChatTaskSource()
     lazy var aiSession = AIChatSession(store: AIConfigStore(home: store.home), taskSource: aiTasks)
+    lazy var hookStore = ClientHookStore(home: store.home)
+    var hookConfig = ClientHookConfig()
     let globalHotkey = GlobalHotkey()
     var pendingChatOutcome: ChatReplyOutcome?
     var customBubbleLine: String?
@@ -100,9 +101,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.contentView = container
         container.addSubview(view)
         view.wantsLayer = true
-        view.settings = { [weak self] in self?.openSettings() }
-        view.openChat = { [weak self] in self?.openAIChat() }
-        view.openAISettings = { [weak self] in self?.openAISettings() }
+        view.contextMenuProvider = { [weak self] in self?.buildPetContextMenu() ?? NSMenu() }
         view.doubleClick = { [weak self] in
             guard let self else { return }
             self.held = false
@@ -141,7 +140,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         reset()
         panel.orderFrontRegardless()
         connectTaskSources()
-        if CommandLine.arguments.contains("--settings") { openSettings() }
+        if CommandLine.arguments.contains("--settings") { openSettings(tab: .general) }
         if CommandLine.arguments.contains("--verify") { verify() }
     }
     @objc private func accessibilityChanged(_ note:Notification) { render() }
@@ -169,6 +168,60 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         customBubbleLine = nil
         model.send(.userInteraction(p),at:now)
         render(restart:true)
+    }
+    func setBoolPreference(_ key: String, _ value: Bool) {
+        prefs.set(value, forKey: key)
+        if key == "pause" {
+            if !paused && !model.asleep { model.update(now) }
+            render()
+        } else if ["top","pass","lines","reduce","blink","accent","typing","dream","gesture","wander"].contains(key) {
+            render()
+        } else {
+            reset()
+        }
+        syncSettingsUI()
+    }
+    func setPetSize(_ pt: Int) {
+        let clamped = max(100, min(280, pt))
+        var point = panel.frame.origin
+        point.x += (size - CGFloat(clamped)) / 2
+        prefs.set(clamped, forKey: "size")
+        position(point)
+        if model.asleep || model.pose == .working || model.pose == .sleeping {
+            if visible && !paused && !model.asleep { model.update(now) }
+            render()
+        } else {
+            reset()
+        }
+        syncSettingsUI()
+    }
+    func setSleepTimeout(_ minutes: Int) {
+        prefs.set(minutes, forKey: "sleep")
+        reset()
+        syncSettingsUI()
+    }
+    func togglePetVisibility() {
+        visible.toggle()
+        if visible { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
+        if model.asleep || model.pose == .working || model.pose == .sleeping {
+            if visible && !paused && !model.asleep { model.update(now) }
+            render()
+        } else {
+            reset()
+        }
+        syncSettingsUI()
+    }
+    func movePetHome() {
+        visible = true
+        position(nil)
+        panel.orderFrontRegardless()
+        if model.asleep || model.pose == .working || model.pose == .sleeping {
+            if !paused && !model.asleep { model.update(now) }
+            render()
+        } else {
+            reset()
+        }
+        syncSettingsUI()
     }
     private func installEditShortcuts() {
         let mainMenu = NSMenu()

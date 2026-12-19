@@ -1,6 +1,6 @@
 # DeskMuse 任务与事件源
 
-桌宠把任务类型、运行实例和事件来源分开。一个来源可以同时运行多个“工作”任务，不同来源也可使用相同的运行 ID。内置“工作”“调研”和“AI 对话”都在叶子菜单的「本地任务演示」里。手动演示只改变桌宠的状态，不会请求模型执行工作。
+桌宠把任务类型、运行实例和事件来源分开。一个来源可以同时运行多个“工作”任务，不同来源也可使用相同的运行 ID。内置“工作”“调研”和“AI 对话”均可在「设置 → 客户端钩子 → 本地任务演示与任务目录」中查看、手动演示或管理个人任务目录。手动演示只改变桌宠的状态，不会请求模型执行工作。
 
 ## 新增任务
 
@@ -20,7 +20,7 @@
 
 | 用途 | 位置 | 生效方式 |
 | --- | --- | --- |
-| 仅自己使用 | `~/Library/Application Support/DeskMuse/Tasks/review/task.json` | 叶子菜单 → 本地任务演示 → 打开任务目录…，添加文件后选“重新载入任务” |
+| 仅自己使用 | `~/Library/Application Support/DeskMuse/Tasks/review/task.json` | 设置 → 客户端钩子 → 本地任务演示 → 打开任务目录…，添加文件后点“重新载入任务” |
 | 随应用发布 | `Tasks/review/task.json` | 通过 `scripts/test` 构建安装 |
 | 仅为某角色修改 | `Characters/<角色ID>/character.json` 的 `tasks.review` | 角色包的原有机制，保留该条目的 name，按需填写表情字段 |
 
@@ -79,4 +79,4 @@ import DeskMuseTasks
 - 重复状态、未知运行的结束事件、类型不符的更新会被忽略。最近 256 个已结束的运行标识只在内存中用于过滤重复开始通知，来源断开后清除对应记录。应用不持久化进行中的任务。
 - [离线样例](Examples/tasks.jsonl) 每行一个 JSON 对象，额外写出 `source` 用于模拟多个适配器。回放命令会打印各步是否接受、活动数量、前台实例和表情。它不会操控已启动的应用，不模拟反馈超时、用户点击或个人设置。
 
-当前内置三个任务来源：[LocalTaskSource](Sources/Integrations/LocalTaskSource.swift)（菜单栏本地演示）、[CodexTaskSource](Sources/Integrations/CodexTaskSource.swift)（通过本机用户级 Mach IPC 接收 `DeskMuseCodex` 转发的 Codex CLI 脱敏阶段事件）以及 [AIChatTaskSource](Sources/Integrations/AIChatClient.swift)（在用户主动发送 AI 对话时驱动 `chat` 任务的思考、输出、完成与出错状态，不绑定具体大模型服务商）。无后台公网监听端口，也不读取其他应用私有数据。
+当前内置三个任务来源：[LocalTaskSource](Sources/Integrations/LocalTaskSource.swift)（设置页内的本地演示）、[CodexTaskSource](Sources/Integrations/CodexTaskSource.swift)（通过本机用户级 Mach IPC 接收 `DeskMuseCodex` 转发的多客户端脱敏阶段事件，支持 Codex CLI、Antigravity、Claude Code、Cursor 及自定义客户端，并按角色独立配置启用状态与任务映射）以及 [AIChatTaskSource](Sources/Integrations/AIChatClient.swift)（在用户主动发送 AI 对话时驱动 `chat` 任务的思考、输出、完成与出错状态，不绑定具体大模型服务商）。无后台公网监听端口，也不读取其他应用私有数据。

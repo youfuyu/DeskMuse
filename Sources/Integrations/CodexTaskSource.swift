@@ -8,8 +8,11 @@ import DeskMuseTasks
     private var port:CFMessagePort?
     private var timer:Timer?
     private var counters:[String:Int] = [:]
+    private var clientCounters:[String:Int] = [:]
     private var closed:[String] = []
     private struct Run {
+        let client:String
+        let task:String
         let id:String
         var phase:TaskRun.Phase
         var expires:Double
@@ -20,13 +23,28 @@ import DeskMuseTasks
     private var sessions:[String:Run] = [:]
     private let portName:String?
     var displayStatus:(() -> [String:String])?
+    /// Maps incoming clientID to (enabled for current character, taskID).
+    var routeEvent:((String) -> (enabled:Bool, taskID:String))?
+    var onStateChanged:(() -> Void)?
     var isListening:Bool { port != nil }
     var activeCount:Int { sessions.count }
     var received:Int { counters.values.reduce(0,+) }
+    func receivedCount(for clientID:String) -> Int { clientCounters[clientID,default:0] }
+    func activeCount(for clientID:String) -> Int { sessions.values.filter { $0.client == clientID }.count }
+    func statusText(for clientID:String) -> String {
+        if emit == nil { return "通道已关闭" }
+        let matching = sessions.values.filter { $0.client == clientID }
+        if !matching.isEmpty {
+            let state = matching.contains { $0.phase == .working } ? "工作中" : "思考中"
+            return "\(state) · \(matching.count) 个任务"
+        }
+        let count = receivedCount(for:clientID)
+        return count == 0 ? "等待事件" : "空闲 · 已收 \(count) 次"
+    }
     var summary:String {
         if emit == nil { return "已关闭" }
         if port == nil { return "本机通道不可用" }
-        if sessions.isEmpty { return received == 0 ? "等待 Codex 事件" : "空闲 · 已收到事件" }
+        if sessions.isEmpty { return received == 0 ? "等待客户端事件" : "空闲 · 已收 \(received) 次事件" }
         let state = sessions.values.contains { $0.phase == .working } ? "工作中" : "思考中"
         return "\(state) · \(sessions.count) 个任务"
     }
@@ -45,7 +63,7 @@ import DeskMuseTasks
                 if id == CodexPort.status {
                     return Unmanaged.passRetained(receiver.statusData() as CFData)
                 }
-                if id == CodexPort.signal, let bytes, CFDataGetLength(bytes) < 512,
+                if id == CodexPort.signal, let bytes, CFDataGetLength(bytes) < 1024,
                    let event = try? JSONDecoder().decode(CodexSignal.self,from:bytes as Data), event.valid {
                     receiver.receive(event,at:ProcessInfo.processInfo.systemUptime)
                 }
@@ -55,6 +73,7 @@ import DeskMuseTasks
         let source = CFMessagePortCreateRunLoopSource(nil,server,0) else { return }
         CFRunLoopAddSource(CFRunLoopGetMain(),source,.commonModes)
         port = server
+        onStateChanged?()
     }
 
     func stop() {
@@ -64,37 +83,74 @@ import DeskMuseTasks
         timer = nil
         sessions.removeAll()
         counters.removeAll()
+        clientCounters.removeAll()
         closed.removeAll()
         emit = nil
+        onStateChanged?()
+    }
+
+    func syncBindings() {
+        guard let routeEvent else { return }
+        var changed = false
+        for (key,run) in sessions {
+            if !routeEvent(run.client).enabled {
+                finish(key,.cancel)
+                changed = true
+            }
+        }
+        if changed {
+            schedule()
+            onStateChanged?()
+        }
     }
 
     private func statusData() -> Data {
         // No session, run, prompt, file or tool identifiers in diagnostics.
-        let value:[String:Any] = ["events":counters,"active":activeCount,"display":displayStatus?() ?? [:]]
+        let value:[String:Any] = [
+            "events":counters,
+            "clients":clientCounters,
+            "active":activeCount,
+            "display":displayStatus?() ?? [:]
+        ]
         return (try? JSONSerialization.data(withJSONObject:value,options:.sortedKeys)) ?? Data()
     }
 
     private func send(_ action:TaskEvent.Action, _ run:Run) {
-        emit?(TaskEvent(task:"work",run:run.id,action:action,initialPhase:run.phase))
+        let scopedRun = run.client == "codex" ? run.id : "\(run.client):\(run.id)"
+        emit?(TaskEvent(task:run.task,run:scopedRun,action:action,initialPhase:run.phase))
     }
 
     private func finish(_ key:String, _ action:TaskEvent.Action) {
         guard let run = sessions.removeValue(forKey:key) else { return }
-        closed.append(run.id)
+        let closedKey = "\(run.client):\(run.id)"
+        closed.append(closedKey)
         if closed.count > 256 { closed.removeFirst() }
         send(action,run)
     }
 
     func receive(_ event:CodexSignal, at time:Double) {
         guard emit != nil, event.valid else { return }
+        let client = event.effectiveClient
         counters[event.phase.rawValue,default:0] += 1
-        let key = event.session
-        defer { schedule() }
+        clientCounters[client,default:0] += 1
+        defer {
+            schedule()
+            onStateChanged?()
+        }
+
+        let route = routeEvent?(client) ?? (enabled:true,taskID:"work")
+        let key = "\(client):\(event.session)"
+        if !route.enabled {
+            if sessions[key] != nil { finish(key,.cancel) }
+            return
+        }
+        let taskID = TaskEvent.validID(route.taskID) ? route.taskID : "work"
+
         if event.phase == .sessionEnd {
             finish(key,sessions[key]?.failedAt == nil ? .cancel : .failure)
             return
         }
-        guard let id = event.turn, !closed.contains(id) else { return }
+        guard let id = event.turn, !closed.contains("\(client):\(id)") else { return }
         switch event.phase {
         case .thinking, .working:
             let phase:TaskRun.Phase = event.phase == .working ? .working : .thinking
@@ -102,7 +158,7 @@ import DeskMuseTasks
             if isNew {
                 // A later turn on the same thread supersedes a missing terminal event.
                 finish(key,.cancel)
-                sessions[key] = Run(id:id,phase:phase,expires:time+900)
+                sessions[key] = Run(client:client,task:taskID,id:id,phase:phase,expires:time+900)
             }
             guard var run = sessions[key] else { return }
             run.failedAt = nil
@@ -117,7 +173,7 @@ import DeskMuseTasks
         case .completed, .interrupted, .failedAttempt:
             guard sessions[key]?.id == id else { return }
             if event.phase == .failedAttempt {
-                // A failed model request can be retried inside the same Codex turn.
+                // A failed model request can be retried inside the same turn.
                 sessions[key]?.failedAt = time + 8
             } else {
                 finish(key,event.phase == .completed ? .success : .cancel)
@@ -137,6 +193,7 @@ import DeskMuseTasks
             }
         }
         schedule()
+        onStateChanged?()
     }
 
     private func schedule() {

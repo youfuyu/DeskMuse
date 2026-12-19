@@ -569,13 +569,12 @@ final class AISettingsState: ObservableObject {
     }
 }
 
-struct AISettingsView: View {
+struct AISettingsPanel: View {
     @ObservedObject var session: AIChatSession
     @ObservedObject var state: AISettingsState
     let characterID: String
     let characterName: String
     let openChat: () -> Void
-    let close: () -> Void
 
     private let contextTurnOptions: [(label: String, value: Int)] = [
         ("10 轮", 10), ("20 轮", 20), ("40 轮", 40), ("不限", 0)
@@ -652,10 +651,6 @@ struct AISettingsView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(AIChatTheme.green)
                 .keyboardShortcut("s", modifiers: .command)
-
-                Button("完成") {
-                    if saveDraft() { close() }
-                }
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 12)
@@ -1088,46 +1083,11 @@ extension App {
     }
 
     func openAISettings() {
-        aiSession.reloadConfig()
-        if let window = aiSettingsWindow, window.isVisible {
-            aiSettingsState?.draft = aiSession.config
-            NSApp.activate()
-            window.makeKeyAndOrderFront(nil)
-            return
-        }
-        let settingsState = AISettingsState(aiSession.config, characterID: catalog.info.id)
-        aiSettingsState = settingsState
-        let content = AISettingsView(
-            session: aiSession,
-            state: settingsState,
-            characterID: catalog.info.id,
-            characterName: catalog.info.name,
-            openChat: { [weak self] in self?.openAIChat() },
-            close: { [weak self] in self?.aiSettingsWindow?.close() }
-        )
-        let window = aiSettingsWindow ?? {
-            let created = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 640, height: 730),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                backing: .buffered,
-                defer: false
-            )
-            created.title = "DeskMuse · AI 模型设置"
-            created.isReleasedWhenClosed = false
-            created.contentMinSize = NSSize(width: 540, height: 560)
-            if isVerifying || !created.setFrameAutosaveName("DeskMuse.AISettings") {
-                created.center()
-            }
-            return created
-        }()
-        window.contentView = NSHostingView(rootView: content)
-        aiSettingsWindow = window
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        openSettings(tab: .ai)
     }
 
     func syncAISettingsStateIfOpen(with config: AIChatConfig) {
-        guard aiSettingsWindow?.isVisible == true, let state = aiSettingsState else { return }
+        guard settingsWindow?.isVisible == true, let state = settingsState?.aiState else { return }
         if state.draft.activeProviderID != config.activeProviderID ||
            state.draft.activeProvider.model != config.activeProvider.model {
             state.draft = config
@@ -1142,19 +1102,6 @@ extension App {
                 characterName: catalog.info.name,
                 avatar: avatar,
                 openSettings: { [weak self] in self?.openAISettings() }
-            )
-            window.contentView = NSHostingView(rootView: content)
-        }
-        if let window = aiSettingsWindow, window.isVisible {
-            let settingsState = AISettingsState(aiSession.config, characterID: catalog.info.id)
-            aiSettingsState = settingsState
-            let content = AISettingsView(
-                session: aiSession,
-                state: settingsState,
-                characterID: catalog.info.id,
-                characterName: catalog.info.name,
-                openChat: { [weak self] in self?.openAIChat() },
-                close: { [weak self] in self?.aiSettingsWindow?.close() }
             )
             window.contentView = NSHostingView(rootView: content)
         }

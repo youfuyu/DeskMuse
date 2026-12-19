@@ -80,3 +80,68 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
     center.disconnect("codex")
     #expect(center.engine.foreground?.key.source == "local" && source.activeCount == 0)
 }
+
+@Test func multiClientHookParsingAndPerCharacterStore() throws {
+    let agJSON = Data(#"{"client":"antigravity","phase":"working","session_id":"ag-session","turn_id":"t1","prompt":"secret"}"#.utf8)
+    let ag = try #require(CodexSignal.parse(agJSON))
+    #expect(ag.valid && ag.effectiveClient == "antigravity" && ag.phase == .working)
+    let encoded = try JSONEncoder().encode(ag)
+    #expect(!String(decoding: encoded, as: UTF8.self).contains("secret"))
+
+    let claudeJSON = Data(#"{"hook_event_name":"UserPromptSubmit","session_id":"cc-1"}"#.utf8)
+    let cc = try #require(CodexSignal.parse(claudeJSON, client: "claude-code"))
+    #expect(cc.valid && cc.effectiveClient == "claude-code" && cc.phase == .thinking)
+
+    let fm = FileManager.default
+    let home = fm.temporaryDirectory.appendingPathComponent("deskmuse-hooks-\(UUID().uuidString)")
+    defer { try? fm.removeItem(at: home) }
+    let store = ClientHookStore(home: home)
+    var config = store.load()
+    #expect(config.clients.map(\.id).contains("codex"))
+    #expect(config.clients.map(\.id).contains("antigravity"))
+    #expect(config.clients.map(\.id).contains("claude-code"))
+    #expect(config.clients.map(\.id).contains("cursor"))
+
+    try config.addCustomClient(id: "windsurf", name: "Windsurf")
+    config.setBinding(CharacterHookBinding(enabled: true, taskID: "research"), characterID: "chatgpt", clientID: "antigravity")
+    config.setBinding(CharacterHookBinding(enabled: false, taskID: "work"), characterID: "other-role", clientID: "antigravity")
+    try store.save(config)
+
+    let perms = ((try fm.attributesOfItem(atPath: store.url.path))[.posixPermissions] as? NSNumber)?.intValue ?? 0
+    #expect((perms & 0o777) == 0o600)
+
+    let reloaded = store.load()
+    #expect(reloaded.clients.contains { $0.id == "windsurf" && !$0.isBuiltIn })
+    #expect(reloaded.binding(characterID: "chatgpt", clientID: "antigravity") == CharacterHookBinding(enabled: true, taskID: "research"))
+    #expect(reloaded.binding(characterID: "other-role", clientID: "antigravity").enabled == false)
+
+    var trimmed = reloaded
+    trimmed.removeCustomClient(id: "windsurf")
+    #expect(!trimmed.clients.contains { $0.id == "windsurf" })
+}
+
+@MainActor @Test func multiClientRoutingRespectsPerCharacterBindings() throws {
+    let center = TaskCenter()
+    let source = CodexTaskSource(portName: nil)
+    center.connect(source)
+
+    var antigravityEnabled = true
+    source.routeEvent = { client in
+        if client == "antigravity" { return (antigravityEnabled, "research") }
+        return (true, "work")
+    }
+
+    let codexStart = try #require(CodexSignal.make(client: "codex", phase: .thinking, session: "same-session", turn: "t1"))
+    let agStart = try #require(CodexSignal.make(client: "antigravity", phase: .working, session: "same-session", turn: "t1"))
+    source.receive(codexStart, at: 1)
+    source.receive(agStart, at: 2)
+    #expect(source.activeCount == 2)
+    #expect(source.activeCount(for: "codex") == 1 && source.activeCount(for: "antigravity") == 1)
+    #expect(center.engine.foreground?.task == "research")
+
+    // Disabling Antigravity for current character cancels only Antigravity's run, keeping Codex active.
+    antigravityEnabled = false
+    source.syncBindings()
+    #expect(source.activeCount == 1 && source.activeCount(for: "antigravity") == 0)
+    #expect(center.engine.foreground?.task == "work")
+}
