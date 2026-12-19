@@ -545,7 +545,8 @@ struct ExpressionSettings: View {
 
             Divider()
             HStack {
-                Button("恢复默认") { apply(catalog.choices()) }
+                Button("恢复默认勾选") { apply(catalog.choices()) }
+                    .help("仅恢复当前角色的待机、闲置与点击表情默认勾选，不影响自定义图片与其他设置")
                 Button("撤销") {
                     if let previous = selection.history.popLast() { selection.current = previous; save(previous) }
                 }.disabled(selection.history.isEmpty).keyboardShortcut("z")
