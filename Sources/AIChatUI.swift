@@ -930,7 +930,7 @@ struct AISettingsPanel: View {
 
     private var linkageCard: some View {
         sectionCard("桌宠联动与唤起方式") {
-            Toggle("回复完成时在桌宠头顶气泡显示简短摘录", isOn: $state.draft.showReplyBubble)
+            Toggle("回复完成时在桌宠头顶显示简短气泡文字（默认关闭，仅联动表情）", isOn: $state.draft.showReplyBubble)
             Toggle("按回复语气自动切换桌宠表情（开心 / 灵感 / 害羞 / 自信 / 思考）", isOn: $state.draft.enableEmotionExpression)
             Toggle("双击桌宠快速打开 AI 对话", isOn: $state.draft.doubleClickOpensChat)
             Toggle("全局快捷键唤起 / 收起对话窗（⌥⇧D，无需辅助功能权限）", isOn: $state.draft.globalHotkeyEnabled)

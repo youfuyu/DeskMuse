@@ -30,6 +30,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let globalHotkey = GlobalHotkey()
     var pendingChatOutcome: ChatReplyOutcome?
     var customBubbleLine: String?
+    var suppressBubble = false
     let codex = CodexTaskSource(portName:CommandLine.arguments.contains("--verify")
         ? CodexPort.name+".verify."+String(ProcessInfo.processInfo.processIdentifier) : CodexPort.name)
     var taskLibrary = TaskLibrary()
@@ -157,6 +158,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func reset() {
         customBubbleLine = nil
+        suppressBubble = false
         model.expressions = catalog.choices(prefs)
         taskMapping = taskLibrary.mapping(for:catalog)
         model.random = prefs.bool(forKey:"idle")
@@ -166,6 +168,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func show(_ p:Pose) {
         customBubbleLine = nil
+        suppressBubble = false
         model.send(.userInteraction(p),at:now)
         render(restart:true)
     }
@@ -305,10 +308,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.setBody(bodyEnabled ? visual : nil,using:animation)
         view.breathe(active && !reduceMotion && model.pose != .sleeping && view.loopPose == nil)
         refreshMotion(restart:restart)
-        if !model.speaking { customBubbleLine = nil }
+        if !model.speaking {
+            customBubbleLine = nil
+            suppressBubble = false
+        }
         guard active else { return }
         let bubbleText = customBubbleLine ?? style.line
-        if model.speaking && !bubbleText.isEmpty && prefs.bool(forKey:"lines") {
+        if model.speaking && !suppressBubble && !bubbleText.isEmpty && prefs.bool(forKey:"lines") {
             label.stringValue = bubbleText
             label.sizeToFit()
             let w = ceil(label.frame.width)+26

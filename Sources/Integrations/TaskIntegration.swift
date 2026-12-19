@@ -79,10 +79,25 @@ extension App {
             if let active = self.taskMapping.active(update.foreground), active == self.model.taskPose { return }
             let wasSpeaking = self.model.speaking
             let resultPose: Pose?
+            let isChatResult = update.result == .success("chat") || update.result == .failure("chat")
             if let chatOutcome {
-                if !wasSpeaking { self.customBubbleLine = chatOutcome.snippet }
+                if !wasSpeaking {
+                    if let snippet = chatOutcome.snippet {
+                        self.customBubbleLine = snippet
+                        self.suppressBubble = false
+                    } else {
+                        self.customBubbleLine = nil
+                        self.suppressBubble = true
+                    }
+                }
                 resultPose = chatOutcome.emotion.map { self.catalog.resolve($0) } ?? self.taskMapping.feedback(update.result)
             } else {
+                if isChatResult && !wasSpeaking {
+                    self.customBubbleLine = nil
+                    self.suppressBubble = true
+                } else if update.result != nil {
+                    self.suppressBubble = false
+                }
                 resultPose = self.taskMapping.feedback(update.result)
             }
             self.model.presentTask(self.taskMapping.active(update.foreground), result: resultPose, at: self.now)

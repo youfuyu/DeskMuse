@@ -237,7 +237,7 @@ struct AIChatConfig: Codable, Equatable, Sendable {
         providers: [AIProviderProfile] = [AIProviderTemplate.deepseek.makeProfile()],
         systemPrompt: String = Self.defaultSystemPrompt,
         characterPrompts: [String: String] = [:],
-        showReplyBubble: Bool = true,
+        showReplyBubble: Bool = false,
         enableEmotionExpression: Bool = true,
         maxContextTurns: Int = Self.defaultMaxContextTurns,
         persistHistory: Bool = false,
@@ -280,7 +280,7 @@ struct AIChatConfig: Codable, Equatable, Sendable {
         }
         systemPrompt = try c.decodeIfPresent(String.self, forKey: .systemPrompt) ?? Self.defaultSystemPrompt
         characterPrompts = try c.decodeIfPresent([String: String].self, forKey: .characterPrompts) ?? [:]
-        showReplyBubble = try c.decodeIfPresent(Bool.self, forKey: .showReplyBubble) ?? true
+        showReplyBubble = try c.decodeIfPresent(Bool.self, forKey: .showReplyBubble) ?? false
         enableEmotionExpression = try c.decodeIfPresent(Bool.self, forKey: .enableEmotionExpression) ?? true
         maxContextTurns = try c.decodeIfPresent(Int.self, forKey: .maxContextTurns) ?? Self.defaultMaxContextTurns
         persistHistory = try c.decodeIfPresent(Bool.self, forKey: .persistHistory) ?? false
@@ -515,7 +515,7 @@ struct AIConfigStore: Sendable {
             providers: [profile],
             systemPrompt: legacy.systemPrompt ?? AIChatConfig.defaultSystemPrompt,
             characterPrompts: legacy.characterPrompts ?? [:],
-            showReplyBubble: legacy.showReplyBubble ?? true,
+            showReplyBubble: legacy.showReplyBubble ?? false,
             enableEmotionExpression: legacy.enableEmotionExpression ?? true,
             maxContextTurns: legacy.maxContextTurns ?? AIChatConfig.defaultMaxContextTurns,
             persistHistory: legacy.persistHistory ?? false,

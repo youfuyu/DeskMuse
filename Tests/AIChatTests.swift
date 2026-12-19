@@ -277,7 +277,7 @@ private struct MockAITransport: AITransport {
     await task.value
 
     #expect(observedPoses == [.thinking, .working, .idea])
-    #expect(outcome == ChatReplyOutcome(snippet: "太棒了，加油完成它！", emotion: .happy))
+    #expect(outcome == ChatReplyOutcome(snippet: nil, emotion: .happy))
     #expect(session.messages.count == 2)
     #expect(fm.fileExists(atPath: store.historyURL.path))
     let historyPerms = ((try fm.attributesOfItem(atPath: store.historyURL.path))[.posixPermissions] as? NSNumber)?.intValue ?? 0

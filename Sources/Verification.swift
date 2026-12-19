@@ -287,9 +287,16 @@ extension App {
         precondition(model.pose == .thinking)
         aiTasks.markWorking(run: "verify-chat-1")
         precondition(model.pose == .working)
-        pendingChatOutcome = ChatReplyOutcome(snippet: "测试回复摘录", emotion: .happy)
+        // Default chat completion shows linked emotion pose with no text bubble on the pet.
+        pendingChatOutcome = ChatReplyOutcome(snippet: nil, emotion: .happy)
         aiTasks.finish(run: "verify-chat-1", success: true)
-        precondition(model.pose == .happy && model.speaking && label.stringValue == "测试回复摘录")
+        precondition(model.pose == .happy && model.speaking && !bubble.isVisible)
+
+        // Opt-in reply bubble still renders snippet when explicitly provided.
+        aiTasks.begin(run: "verify-chat-bubble")
+        pendingChatOutcome = ChatReplyOutcome(snippet: "测试回复摘录", emotion: .idea)
+        aiTasks.finish(run: "verify-chat-bubble", success: true)
+        precondition(model.pose == .idea && model.speaking && bubble.isVisible && label.stringValue == "测试回复摘录")
 
         // Concurrent foreground task must drop AI chat's bubble outcome without leaking.
         localTasks.send(TaskEvent(task: "work", run: "verify-work-bg", action: .start))
@@ -302,7 +309,7 @@ extension App {
 
         aiTasks.begin(run: "verify-chat-2")
         aiTasks.finish(run: "verify-chat-2", success: false)
-        precondition(model.pose == .confused && model.speaking)
+        precondition(model.pose == .confused && model.speaking && !bubble.isVisible)
 
         aiTasks.begin(run: "verify-chat-3")
         aiTasks.cancel(run: "verify-chat-3")
