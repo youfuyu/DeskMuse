@@ -56,7 +56,9 @@ extension PackTool {
     // Normalize optional metadata the same way exportCharacter does, without writing or hashing artwork.
     static func diff(_ arguments:[String]) throws {
         var args = arguments
-        var baseline = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/DeskMuse.app/Contents/Resources/Characters")
+        let systemBaseline = URL(fileURLWithPath:"/Applications/DeskMuse.app/Contents/Resources/Characters")
+        let userBaseline = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/DeskMuse.app/Contents/Resources/Characters")
+        var baseline = fm.fileExists(atPath:systemBaseline.path) ? systemBaseline : userBaseline
         if let i = args.firstIndex(of:"--against") {
             guard i+1 < args.count else { throw PackError(usage) }
             baseline = URL(fileURLWithPath:args[i+1])

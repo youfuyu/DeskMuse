@@ -140,6 +140,6 @@ scripts/test
 - VS Code 会通过项目设置关联 [角色格式](../Schemas/character.schema.json) 、[表情格式](../Schemas/pose.schema.json) 和 [动作格式](../Schemas/action.schema.json)。应用及命令行都会拒绝未知字段、显式 null、无效映射与错误动作。例子中若把 `success` 拼成 `succes`，报错会指出 `character.json` 和 `tasks.illustrate.succes` 并列出可用字段。可选字段不用时直接省略。
 - `check` 可限制到角色或单个表情。单表情检查只验证该目录。全角色检查还会核对排序、任务、默认表情和行走帧。`--strict` 额外检查角色目录中未引用的文件，忽略隐藏文件。构建会自动执行严格检查。编辑器无法检查的跨文件引用和帧数、节拍等约束以 Swift 校验为准。
 - `preview` 输出单个动作 GIF。`preview-all` 在 `.build/previews/<角色ID>/index.html` 汇总全部底图和动作，含静态表情。短动作在预览里回到底图后停留 700 毫秒，便于反复检查。
-- `diff` 默认以 `~/Applications/DeskMuse.app` 的内置角色为基准，按文件列出项目的新增 (+)、删除 (-)、修改 (~)。配置按打包后的效果比较，忽略 JSON 缩进、键顺序及 v1 到 v2 的纯目录迁移。可用 `scripts/packs diff chatgpt --against /path/to/Characters` 指定另一份角色集合。对比不含用户覆盖。请在覆盖安装前查看变化。
+- `diff` 默认优先以 `/Applications/DeskMuse.app`（不存在时回退 `~/Applications/DeskMuse.app`）的内置角色为基准，按文件列出项目的新增 (+)、删除 (-)、修改 (~)。配置按打包后的效果比较，忽略 JSON 缩进、键顺序及 v1 到 v2 的纯目录迁移。可用 `scripts/packs diff chatgpt --against /path/to/Characters` 指定另一份角色集合。对比不含用户覆盖。请在发布或安装前查看变化。
 
-应用的“重新载入”读取已安装的包。修改项目内置包后运行 `scripts/test`，成功后会自动覆盖安装到 `~/Applications/DeskMuse.app` 并启动。
+应用的“重新载入”读取已安装的包。修改项目内置包后运行 `scripts/test` 做完整测试与窗口自检，确认无误后可通过 `scripts/release` 或推送标签由 GitHub Actions 构建新版 `.dmg` 安装。

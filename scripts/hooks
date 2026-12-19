@@ -7,9 +7,11 @@ import shlex
 import sys
 import tempfile
 
-HELPERS_DIR = Path.home() / "Applications/DeskMuse.app/Contents/Helpers"
-PRIMARY_HELPER = HELPERS_DIR / "DeskMuseHook"
-LEGACY_HELPER = HELPERS_DIR / "DeskMuseCodex"
+HELPER_DIRS = (
+    Path("/Applications/DeskMuse.app/Contents/Helpers"),
+    Path.home() / "Applications/DeskMuse.app/Contents/Helpers",
+)
+HELPER_NAMES = ("DeskMuseHook", "DeskMuseCodex")
 
 TARGETS = {
     "codex": {
@@ -49,14 +51,19 @@ def make_entry(helper: Path, args: str, timeout):
 
 
 def resolve_helper():
-    if os.access(PRIMARY_HELPER, os.X_OK):
-        return PRIMARY_HELPER
-    return LEGACY_HELPER
+    for folder in HELPER_DIRS:
+        for name in HELPER_NAMES:
+            candidate = folder / name
+            if os.access(candidate, os.X_OK):
+                return candidate
+    return HELPER_DIRS[0] / HELPER_NAMES[0]
 
 
 def run(mode: str, client: str):
     if mode == "status":
         helper = resolve_helper()
+        if not os.access(helper, os.X_OK):
+            raise ValueError("未找到已安装的 DeskMuse.app（已检查 /Applications 与 ~/Applications）。")
         os.execv(str(helper), [str(helper), "status"])
     if mode not in ("install", "remove", "check") or client not in TARGETS:
         raise ValueError("用法: scripts/hooks install|remove|check codex|claude-code  或  scripts/hooks status")
@@ -66,7 +73,7 @@ def run(mode: str, client: str):
     path = home / spec["file"]
     helper = resolve_helper()
     if mode == "install" and not os.access(helper, os.X_OK):
-        raise ValueError("请先运行 scripts/test 安装最新版 DeskMuse。")
+        raise ValueError("请先将 DeskMuse.app 安装到 /Applications（或 ~/Applications）。")
     if path.is_symlink():
         raise ValueError(f"{path.name} 是符号链接，未修改。")
 
@@ -78,8 +85,9 @@ def run(mode: str, client: str):
     hooks = doc.setdefault("hooks", {})
     primary_entry = make_entry(helper, spec["args"], spec["timeout"])
     known_entries = [
-        make_entry(PRIMARY_HELPER, spec["args"], spec["timeout"]),
-        make_entry(LEGACY_HELPER, spec["args"], spec["timeout"]),
+        make_entry(folder / name, spec["args"], spec["timeout"])
+        for folder in HELPER_DIRS
+        for name in HELPER_NAMES
     ]
     changed = False
 

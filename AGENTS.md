@@ -33,7 +33,7 @@
 
 ## 每次交付
 
-每次完成 DeskMuse 的应用、配置或角色资源修改后，在项目根目录运行 `scripts/test`。它会运行测试、构建 Release、校验签名和窗口行为、覆盖安装到 `~/Applications/DeskMuse.app`、启动并自动清理本次构建目录。用户已指定这个安装路径和覆盖行为。测试失败先修复，成功后检查运行路径和清理结果。最终提供用户应用程序目录的链接。保留旧版回滚失败时的恢复文件并告知用户位置。
+每次完成 DeskMuse 的应用、配置或角色资源修改后，在项目根目录运行 `scripts/test`。它会运行测试、构建 Release、校验角色包、签名与窗口行为，并自动清理本次临时构建目录；**默认不会覆盖安装到 `~/Applications/DeskMuse.app`**（日常通过 GitHub Releases 的 `.dmg` 安装到 `/Applications/DeskMuse.app`，或本地运行 `scripts/release` 打包 DMG；仅在明确需要本地开发试跑时才执行 `scripts/run` 或 `scripts/build --install`）。测试失败先修复，成功后检查临时构建目录已清理。
 
 ## 验证
 

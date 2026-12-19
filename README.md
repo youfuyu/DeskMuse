@@ -1,6 +1,6 @@
 # DeskMuse 1.2.1
 
-双击 `~/Applications/DeskMuse.app` 即可打开。本地构建面向 Apple Silicon、macOS 14 及以上，使用 ad hoc 签名。已在 macOS 27.3 arm64 上运行。可移动整个应用包，资源已内置。应用不显示 Dock 图标。
+从 GitHub Releases 下载 `.dmg` 并将 `DeskMuse.app` 拖入 `/Applications` 后双击打开。本地构建面向 Apple Silicon、macOS 14 及以上，使用 ad hoc 签名。已在 macOS 27.3 arm64 上运行。可移动整个应用包，资源已内置。应用不显示 Dock 图标。
 
 ## 角色包与 AI 维护
 
@@ -61,7 +61,7 @@
 scripts/test
 ```
 
-`scripts/run` 执行同一流程。脚本完成 Swift 测试、Release 构建、角色包严格校验、命令行工具测试、签名验证和窗口自检后，会自动退出正在运行的旧版，覆盖安装到 `~/Applications/DeskMuse.app` 并启动。单独执行 `scripts/build` 也会安装并启动，但跳过单元测试、命令行工具测试和窗口自检。
+`scripts/test` 完成 Swift 测试、Release 构建、角色包严格校验、命令行工具测试、签名验证和窗口自检后自动清理临时构建目录，**默认不安装到应用程序目录**。如需本地开发时覆盖安装到 `~/Applications/DeskMuse.app` 并启动，可显式运行 `scripts/run`（或 `scripts/build --install`）。
 
 如需构建供他人下载的安装包（`.dmg`、`.zip` 与 `SHA256SUMS.txt`），可在本地运行 `scripts/release`（支持 `--version`、`--arch arm64|universal`、`--output`），或直接推送版本标签（例如 `git tag v1.2.0 && git push origin v1.2.0`）触发 `.github/workflows/release.yml` 在 GitHub Actions（`macos-15`）上自动构建并发布到 GitHub Releases。未配置签名 Secrets 时默认使用 ad-hoc 签名；在仓库 Secrets 中配置 `APPLE_CERT_P12`、`APPLE_CERT_PASSWORD`、`APPLE_SIGNING_IDENTITY`、`APPLE_ID`、`APPLE_APP_PASSWORD`、`APPLE_TEAM_ID` 后会自动启用 Developer ID 签名与 Apple 公证。
 
