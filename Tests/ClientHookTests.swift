@@ -1,17 +1,17 @@
-import CodexBridge
+import HookBridge
 import DeskMuseTasks
 import Foundation
 import Testing
 @testable import DeskMuse
 
-private func signal(_ name:String, _ turn:String = "one", _ session:String = "thread", status:String = "") throws -> CodexSignal {
+private func signal(_ name:String, _ turn:String = "one", _ session:String = "thread", status:String = "") throws -> HookSignal {
     let input = ["hook_event_name":name,"session_id":session,"turn_id":turn,"status":status,
                  "prompt":"private text","last_assistant_message":"private text","cwd":"/private/path"]
     let data = try JSONEncoder().encode(input)
-    return try #require(CodexSignal.parse(data))
+    return try #require(HookSignal.parse(data))
 }
 
-@Test func codexProtocolOnlyForwardsOpaqueMetadata() throws {
+@Test func hookProtocolOnlyForwardsOpaqueMetadata() throws {
     let event = try signal("PreToolUse")
     let data = try JSONEncoder().encode(event)
     let payload = try #require(JSONSerialization.jsonObject(with:data) as? [String:String])
@@ -23,13 +23,13 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
                  #"{"hook_event_name":"PreModelRequest","session_id":"s","turn_id":"t","agent_id":"sub"}"#,
                  #"{"hook_event_name":"PostModelRequest","session_id":"s","turn_id":"t","status":"completed"}"#,
                  #"{"hook_event_name":"Other","session_id":"s","turn_id":"t"}"#,"garbage"] {
-        #expect(CodexSignal.parse(Data(json.utf8)) == nil)
+        #expect(HookSignal.parse(Data(json.utf8)) == nil)
     }
 }
 
-@MainActor @Test func codexHandoffRetryAndExpiry() throws {
+@MainActor @Test func clientHookHandoffRetryAndExpiry() throws {
     let center = TaskCenter()
-    let source = CodexTaskSource(portName:nil)
+    let source = ClientHookSource(portName:nil)
     center.connect(source)
     var results = [TaskUpdate.Result]()
     center.onChange = { if let result = $0.result { results.append(result) } }
@@ -60,9 +60,9 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
     #expect(results.count == 2 && center.engine.runs.isEmpty)
 }
 
-@MainActor @Test func codexStaleTurnAndDisconnectDoNotCancelOtherSources() throws {
+@MainActor @Test func clientHookStaleTurnAndDisconnectDoNotCancelOtherSources() throws {
     let center = TaskCenter()
-    let source = CodexTaskSource(portName:nil)
+    let source = ClientHookSource(portName:nil)
     let local = LocalTaskSource()
     center.connect(source)
     center.connect(local)
@@ -77,19 +77,19 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
     source.receive(try signal("SessionEnd"),at:6)
     #expect(center.engine.runs.count == 1)
     source.receive(try signal("PreToolUse","four"),at:7)
-    center.disconnect("codex")
+    center.disconnect("hooks")
     #expect(center.engine.foreground?.key.source == "local" && source.activeCount == 0)
 }
 
 @Test func multiClientHookParsingAndPerCharacterStore() throws {
     let agJSON = Data(#"{"client":"antigravity","phase":"working","session_id":"ag-session","turn_id":"t1","prompt":"secret"}"#.utf8)
-    let ag = try #require(CodexSignal.parse(agJSON))
+    let ag = try #require(HookSignal.parse(agJSON))
     #expect(ag.valid && ag.effectiveClient == "antigravity" && ag.phase == .working)
     let encoded = try JSONEncoder().encode(ag)
     #expect(!String(decoding: encoded, as: UTF8.self).contains("secret"))
 
     let claudeJSON = Data(#"{"hook_event_name":"UserPromptSubmit","session_id":"cc-1"}"#.utf8)
-    let cc = try #require(CodexSignal.parse(claudeJSON, client: "claude-code"))
+    let cc = try #require(HookSignal.parse(claudeJSON, client: "claude-code"))
     #expect(cc.valid && cc.effectiveClient == "claude-code" && cc.phase == .thinking)
 
     let fm = FileManager.default
@@ -146,7 +146,7 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
 
 @MainActor @Test func multiClientRoutingRespectsPerCharacterBindings() throws {
     let center = TaskCenter()
-    let source = CodexTaskSource(portName: nil)
+    let source = ClientHookSource(portName: nil)
     center.connect(source)
 
     var antigravityEnabled = true
@@ -155,8 +155,8 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
         return (true, "work")
     }
 
-    let codexStart = try #require(CodexSignal.make(client: "codex", phase: .thinking, session: "same-session", turn: "t1"))
-    let agStart = try #require(CodexSignal.make(client: "antigravity", phase: .working, session: "same-session", turn: "t1"))
+    let codexStart = try #require(HookSignal.make(client: "codex", phase: .thinking, session: "same-session", turn: "t1"))
+    let agStart = try #require(HookSignal.make(client: "antigravity", phase: .working, session: "same-session", turn: "t1"))
     source.receive(codexStart, at: 1)
     source.receive(agStart, at: 2)
     #expect(source.activeCount == 2)

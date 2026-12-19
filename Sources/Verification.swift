@@ -16,7 +16,7 @@ extension App {
         precondition(contextMenu.items.contains { $0.representedObject as? String == "aiChat" })
         precondition(contextMenu.items.contains { $0.representedObject as? String == "settings" })
         try! verifyPackages()
-        try! verifyCodex()
+        try! verifyClientHooks()
         try! verifyAIChat(menu)
         settingsWindow?.close()
         for i in menu.items.last(where:{$0.submenu != nil})!.submenu!.items {

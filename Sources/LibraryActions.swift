@@ -13,7 +13,7 @@ extension App {
         status.button?.toolTip = "DeskMuse · "+next.info.name
         reset()
         syncAICharacterContext()
-        codex.syncBindings()
+        hooks.syncBindings()
         rebuildSettingsContentIfOpen()
         if chatWindow?.isVisible == true {
             refreshChatWindowChrome()

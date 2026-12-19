@@ -1,14 +1,14 @@
 import Foundation
-import CodexBridge
+import HookBridge
 import DeskMuseTasks
 
-@MainActor final class CodexTaskSource:TaskSource {
+@MainActor final class ClientHookSource:TaskSource {
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
         return formatter
     }()
-    let sourceID = "codex"
+    let sourceID = "hooks"
     private var emit:TaskEmitter?
     private var port:CFMessagePort?
     private var timer:Timer?
@@ -59,7 +59,7 @@ import DeskMuseTasks
         let state = sessions.values.contains { $0.phase == .working } ? "工作中" : "思考中"
         return "\(state) · \(sessions.count) 个任务"
     }
-    init(portName:String? = CodexPort.name) { self.portName = portName }
+    init(portName:String? = HookPort.name) { self.portName = portName }
 
     func start(emit:@escaping TaskEmitter) {
         self.emit = emit
@@ -69,13 +69,13 @@ import DeskMuseTasks
         var unused = DarwinBoolean(false)
         guard let server = CFMessagePortCreateLocal(nil,portName as CFString,{ _,id,bytes,info in
             guard let info else { return nil }
-            let receiver = Unmanaged<CodexTaskSource>.fromOpaque(info).takeUnretainedValue()
+            let receiver = Unmanaged<ClientHookSource>.fromOpaque(info).takeUnretainedValue()
             return MainActor.assumeIsolated {
-                if id == CodexPort.status {
+                if id == HookPort.status {
                     return Unmanaged.passRetained(receiver.statusData() as CFData)
                 }
-                if id == CodexPort.signal, let bytes, CFDataGetLength(bytes) < 1024,
-                   let event = try? JSONDecoder().decode(CodexSignal.self,from:bytes as Data), event.valid {
+                if id == HookPort.signal, let bytes, CFDataGetLength(bytes) < 1024,
+                   let event = try? JSONDecoder().decode(HookSignal.self,from:bytes as Data), event.valid {
                     receiver.receive(event,at:ProcessInfo.processInfo.systemUptime)
                 }
                 return nil
@@ -140,7 +140,7 @@ import DeskMuseTasks
         send(action,run)
     }
 
-    func receive(_ event:CodexSignal, at time:Double) {
+    func receive(_ event:HookSignal, at time:Double) {
         guard emit != nil, event.valid else { return }
         let client = event.effectiveClient
         counters[event.phase.rawValue,default:0] += 1

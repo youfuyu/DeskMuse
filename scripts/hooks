@@ -8,22 +8,22 @@ import sys
 import tempfile
 
 HELPERS_DIR = Path.home() / "Applications/DeskMuse.app/Contents/Helpers"
+PRIMARY_HELPER = HELPERS_DIR / "DeskMuseHook"
+LEGACY_HELPER = HELPERS_DIR / "DeskMuseCodex"
 
 TARGETS = {
     "codex": {
         "home": lambda: Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex"),
         "file": "hooks.json",
-        "helper": HELPERS_DIR / "DeskMuseCodex",
         "events": ("PreModelRequest", "PreToolUse", "PostModelRequest", "Stop", "Interrupt", "SessionEnd"),
         "args": "hook",
         "timeout": 2,
         "remove_empty_file": True,
-        "note": "请在 Codex /hooks 中审核 DeskMuseCodex。脚本不会修改信任设置。",
+        "note": "请在 Codex /hooks 中审核 DeskMuseHook。脚本不会修改信任设置。",
     },
     "claude-code": {
         "home": lambda: Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"),
         "file": "settings.json",
-        "helper": HELPERS_DIR / "DeskMuseHook",
         "events": ("UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"),
         "args": "hook --client claude-code",
         "timeout": None,
@@ -48,11 +48,15 @@ def make_entry(helper: Path, args: str, timeout):
     return {"hooks": [hook]}
 
 
+def resolve_helper():
+    if os.access(PRIMARY_HELPER, os.X_OK):
+        return PRIMARY_HELPER
+    return LEGACY_HELPER
+
+
 def run(mode: str, client: str):
     if mode == "status":
-        helper = HELPERS_DIR / "DeskMuseHook"
-        if not os.access(helper, os.X_OK):
-            helper = HELPERS_DIR / "DeskMuseCodex"
+        helper = resolve_helper()
         os.execv(str(helper), [str(helper), "status"])
     if mode not in ("install", "remove", "check") or client not in TARGETS:
         raise ValueError("用法: scripts/hooks install|remove|check codex|claude-code  或  scripts/hooks status")
@@ -60,9 +64,7 @@ def run(mode: str, client: str):
     spec = TARGETS[client]
     home = spec["home"]()
     path = home / spec["file"]
-    helper = spec["helper"]
-    if not os.access(helper, os.X_OK) and (HELPERS_DIR / "DeskMuseCodex").exists():
-        helper = HELPERS_DIR / "DeskMuseCodex"
+    helper = resolve_helper()
     if mode == "install" and not os.access(helper, os.X_OK):
         raise ValueError("请先运行 scripts/test 安装最新版 DeskMuse。")
     if path.is_symlink():
@@ -74,21 +76,26 @@ def run(mode: str, client: str):
         raise ValueError(f"请检查 {path.name} 的 hooks 对象。")
 
     hooks = doc.setdefault("hooks", {})
-    entry = make_entry(helper, spec["args"], spec["timeout"])
+    primary_entry = make_entry(helper, spec["args"], spec["timeout"])
+    known_entries = [
+        make_entry(PRIMARY_HELPER, spec["args"], spec["timeout"]),
+        make_entry(LEGACY_HELPER, spec["args"], spec["timeout"]),
+    ]
     changed = False
 
     for name in spec["events"]:
         groups = hooks.get(name, [])
         if not isinstance(groups, list):
             raise ValueError(f"请检查 hooks.{name}。")
+        has_any = any(e in groups for e in known_entries)
         if mode == "check":
-            print(client, name, "已配置" if entry in groups else "未配置")
+            print(client, name, "已配置" if has_any else "未配置")
             continue
-        if mode == "install" and entry not in groups:
-            hooks[name] = groups + [entry]
+        if mode == "install" and not has_any:
+            hooks[name] = groups + [primary_entry]
             changed = True
-        if mode == "remove" and entry in groups:
-            hooks[name] = [v for v in groups if v != entry]
+        if mode == "remove" and has_any:
+            hooks[name] = [v for v in groups if v not in known_entries]
             if not hooks[name]:
                 del hooks[name]
             changed = True

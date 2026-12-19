@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 
 @main struct Preview {
     static func main() throws {
-        let root = URL(fileURLWithPath:"Characters/chatgpt")
+        let role = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("--") } ?? "chatgpt"
+        let root = URL(fileURLWithPath:"Characters/" + role)
         let size: CGFloat = 224
         let width = 2*size+75
         let screen = CGRect(x:0,y:0,width:width,height:size)

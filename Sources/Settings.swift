@@ -1,5 +1,5 @@
 import AppKit
-import CodexBridge
+import HookBridge
 import DeskMuseTasks
 import SwiftUI
 
@@ -106,7 +106,7 @@ final class SettingsCenterState: ObservableObject {
         self.wander = prefs.bool(forKey: "wander")
         self.sleepMinutes = prefs.integer(forKey: "sleep")
         self.launchAtLogin = launchAtLogin
-        self.hooksEnabled = prefs.bool(forKey: "codexEnabled")
+        self.hooksEnabled = prefs.bool(forKey: "hooksEnabled")
         self.hookConfig = hookConfig
         self.installedHookClientIDs = installedHookClientIDs
     }
@@ -698,10 +698,10 @@ extension App {
                 DispatchQueue.main.async { self?.edit(action) }
             },
             setHooksEnabled: { [weak self] enabled in
-                self?.setCodexEnabled(enabled)
+                self?.setHooksEnabled(enabled)
             },
             resetHooks: { [weak self] in
-                self?.setCodexEnabled(true)
+                self?.setHooksEnabled(true)
             },
             saveHookConfig: { [weak self] config in
                 try self?.saveClientHookConfig(config)
@@ -710,14 +710,13 @@ extension App {
                 self?.simulateClientHook(clientID)
             },
             clientStatus: { [weak self] clientID in
-                self?.codex.statusText(for: clientID) ?? "未连接"
+                self?.hooks.statusText(for: clientID) ?? "未连接"
             },
             channelSummary: { [weak self] in
-                self?.codex.summary ?? "已关闭"
+                self?.hooks.summary ?? "已关闭"
             },
-            helperPath: { clientID in
-                let name = clientID == "codex" ? "DeskMuseCodex" : "DeskMuseHook"
-                return Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(name)").path
+            helperPath: { _ in
+                Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/DeskMuseHook").path
             },
             refreshInstalledHooks: { [weak self] in
                 guard let self else { return }
@@ -775,10 +774,9 @@ extension App {
 
     func computeInstalledHookClientIDs() -> Set<String> {
         guard !isVerifyingSettings else { return [] }
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/DeskMuseHook").path
         var installed: Set<String> = []
         for client in hookConfig.clients where ClientHookInstaller.supportsAutoInstall(client.id) {
-            let name = client.id == "codex" ? "DeskMuseCodex" : "DeskMuseHook"
-            let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(name)").path
             if ClientHookInstaller.isInstalled(clientID: client.id, helperPath: helper) {
                 installed.insert(client.id)
             }
@@ -873,7 +871,7 @@ extension App {
         state.wander = prefs.bool(forKey: "wander")
         state.sleepMinutes = prefs.integer(forKey: "sleep")
         state.launchAtLogin = launchAtLoginEnabled
-        state.hooksEnabled = prefs.bool(forKey: "codexEnabled")
+        state.hooksEnabled = prefs.bool(forKey: "hooksEnabled")
         state.hookConfig = hookConfig
         state.aiState.draft = aiSession.config
         state.liveRevision &+= 1

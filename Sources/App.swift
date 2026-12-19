@@ -1,6 +1,6 @@
 import AppKit
 import DeskMuseTasks
-import CodexBridge
+import HookBridge
 import ServiceManagement
 
 @main @MainActor
@@ -33,8 +33,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var customBubbleLine: String?
     var suppressBubble = false
     private var bubbleVisibleTarget = false
-    let codex = CodexTaskSource(portName:CommandLine.arguments.contains("--verify")
-        ? CodexPort.name+".verify."+String(ProcessInfo.processInfo.processIdentifier) : CodexPort.name)
+    let hooks = ClientHookSource(portName:CommandLine.arguments.contains("--verify")
+        ? HookPort.name+".verify."+String(ProcessInfo.processInfo.processIdentifier) : HookPort.name)
     var taskLibrary = TaskLibrary()
     var taskMapping = TaskMapping(profiles:[:])
     var timer: Timer?
@@ -80,7 +80,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             prefs.importPreviousSettings()
         }
-        prefs.register(defaults:["codexEnabled":true,"size":160,"opacity":100,"hideFullscreen":false,"top":true,"idle":true,"sleep":10,"lines":true])
+        if prefs.object(forKey:"hooksEnabled") == nil, let legacyHooks = prefs.object(forKey:"codexEnabled") {
+            prefs.set(legacyHooks,forKey:"hooksEnabled")
+        }
+        prefs.register(defaults:["hooksEnabled":true,"size":160,"opacity":100,"hideFullscreen":false,"top":true,"idle":true,"sleep":10,"lines":true])
         do {
             try store.migrateBuiltinID(prefs)
             catalog = try store.load(prefs.string(forKey:"activeCharacter") ?? CharacterStore.builtinID)

@@ -25,20 +25,20 @@
             "request": "launch",
             "args": [],
             "cwd": "${workspaceFolder:DeskMuse}",
-            "name": "Debug DeskMuseCodex",
-            "target": "DeskMuseCodex",
+            "name": "Debug DeskMuseHook",
+            "target": "DeskMuseHook",
             "configuration": "debug",
-            "preLaunchTask": "swift: Build Debug DeskMuseCodex"
+            "preLaunchTask": "swift: Build Debug DeskMuseHook"
         },
         {
             "type": "swift",
             "request": "launch",
             "args": [],
             "cwd": "${workspaceFolder:DeskMuse}",
-            "name": "Release DeskMuseCodex",
-            "target": "DeskMuseCodex",
+            "name": "Release DeskMuseHook",
+            "target": "DeskMuseHook",
             "configuration": "release",
-            "preLaunchTask": "swift: Build Release DeskMuseCodex"
+            "preLaunchTask": "swift: Build Release DeskMuseHook"
         }
     ]
 }

@@ -79,4 +79,4 @@ import DeskMuseTasks
 - 重复状态、未知运行的结束事件、类型不符的更新会被忽略。最近 256 个已结束的运行标识只在内存中用于过滤重复开始通知，来源断开后清除对应记录。应用不持久化进行中的任务。
 - [离线样例](Examples/tasks.jsonl) 每行一个 JSON 对象，额外写出 `source` 用于模拟多个适配器。回放命令会打印各步是否接受、活动数量、前台实例和表情。它不会操控已启动的应用，不模拟反馈超时、用户点击或个人设置。
 
-当前内置三个任务来源：[LocalTaskSource](Sources/Integrations/LocalTaskSource.swift)（设置页内的本地演示）、[CodexTaskSource](Sources/Integrations/CodexTaskSource.swift)（通过本机用户级 Mach IPC 接收 `DeskMuseCodex` 转发的多客户端脱敏阶段事件，支持 Codex CLI、Antigravity、Claude Code、Cursor 及自定义客户端，并按角色独立配置启用状态与任务映射）以及 [AIChatTaskSource](Sources/Integrations/AIChatClient.swift)（在用户主动发送 AI 对话时驱动 `chat` 任务的思考、输出、完成与出错状态，不绑定具体大模型服务商）。无后台公网监听端口，也不读取其他应用私有数据。
+当前内置三个任务来源：[LocalTaskSource](Sources/Integrations/LocalTaskSource.swift)（设置页内的本地演示）、[ClientHookSource](Sources/Integrations/ClientHookSource.swift)（通过本机用户级 Mach IPC 接收 `DeskMuseHook` 转发的多客户端脱敏阶段事件，支持 Codex CLI、Antigravity、Claude Code、Cursor 及自定义客户端，并按角色独立配置启用状态与任务映射）以及 [AIChatTaskSource](Sources/Integrations/AIChatClient.swift)（在用户主动发送 AI 对话时驱动 `chat` 任务的思考、输出、完成与出错状态，不绑定具体大模型服务商）。无后台公网监听端口，也不读取其他应用私有数据。

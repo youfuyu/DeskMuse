@@ -3,7 +3,7 @@ import CryptoKit
 
 /// The only data crossing the process boundary. Never pass the original hook
 /// input to the application, including prompts, paths, model output or commands.
-public struct CodexSignal: Codable, Sendable, Equatable {
+public struct HookSignal: Codable, Sendable, Equatable {
     public enum Phase:String, Codable, Sendable {
         case thinking, working, completed, failedAttempt, interrupted, sessionEnd
     }

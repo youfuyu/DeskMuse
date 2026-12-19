@@ -1,5 +1,5 @@
 import AppKit
-import CodexBridge
+import HookBridge
 import DeskMuseTasks
 import SwiftUI
 

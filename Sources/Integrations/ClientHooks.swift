@@ -1,4 +1,4 @@
-import CodexBridge
+import HookBridge
 import Foundation
 
 struct ClientHookProfile: Codable, Equatable, Identifiable, Sendable {
@@ -55,7 +55,7 @@ struct ClientHookProfile: Codable, Equatable, Identifiable, Sendable {
         switch id {
         case "codex":
             return (
-                "~/.codex/hooks.json（也可在项目目录运行 scripts/codex-hooks install）",
+                "~/.codex/hooks.json（也可在项目目录运行 scripts/hooks install codex）",
                 """
                 {
                   "hooks": {
@@ -153,7 +153,7 @@ struct ClientHookConfig: Codable, Equatable, Sendable {
     }
 
     private static func mergingBuiltIns(_ existing: [ClientHookProfile]) -> [ClientHookProfile] {
-        var result = existing.filter { CodexSignal.validClientID($0.id) }
+        var result = existing.filter { HookSignal.validClientID($0.id) }
         var seen = Set(result.map(\.id))
         for builtIn in ClientHookProfile.builtIn where !seen.contains(builtIn.id) {
             result.append(builtIn)
@@ -184,7 +184,7 @@ struct ClientHookConfig: Codable, Equatable, Sendable {
         let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         let summary = rawSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard CodexSignal.validClientID(id) else {
+        guard HookSignal.validClientID(id) else {
             throw AIChatError.storage("客户端 ID 须为 1～32 个小写字母、数字、连字符或下划线。")
         }
         guard !name.isEmpty else {
@@ -241,6 +241,7 @@ enum ClientHookInstaller {
         let configURL: URL
         let events: [String]
         let command: String
+        let legacyCommands: [String]
         let timeout: Int?
     }
 
@@ -248,8 +249,14 @@ enum ClientHookInstaller {
         clientID == "codex" || clientID == "claude-code"
     }
 
-    static func target(for clientID: String, helperPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Target? {
+    private static func shellCommand(helperPath: String, args: String) -> String {
         let quoted = "'" + helperPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return "if [ -x \(quoted) ]; then \(quoted) \(args); fi"
+    }
+
+    static func target(for clientID: String, helperPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Target? {
+        let helperURL = URL(fileURLWithPath: helperPath)
+        let legacyPath = helperURL.deletingLastPathComponent().appendingPathComponent("DeskMuseCodex").path
         switch clientID {
         case "codex":
             let codexHome = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
@@ -257,7 +264,8 @@ enum ClientHookInstaller {
             return Target(
                 configURL: codexHome.appendingPathComponent("hooks.json"),
                 events: ["PreModelRequest", "PreToolUse", "PostModelRequest", "Stop", "Interrupt", "SessionEnd"],
-                command: "if [ -x \(quoted) ]; then \(quoted) hook; fi",
+                command: shellCommand(helperPath: helperPath, args: "hook"),
+                legacyCommands: legacyPath == helperPath ? [] : [shellCommand(helperPath: legacyPath, args: "hook")],
                 timeout: 2
             )
         case "claude-code":
@@ -266,7 +274,8 @@ enum ClientHookInstaller {
             return Target(
                 configURL: claudeHome.appendingPathComponent("settings.json"),
                 events: ["UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"],
-                command: "if [ -x \(quoted) ]; then \(quoted) hook --client claude-code; fi",
+                command: shellCommand(helperPath: helperPath, args: "hook --client claude-code"),
+                legacyCommands: legacyPath == helperPath ? [] : [shellCommand(helperPath: legacyPath, args: "hook --client claude-code")],
                 timeout: nil
             )
         default:
@@ -280,14 +289,14 @@ enum ClientHookInstaller {
         return ["hooks": [hook]]
     }
 
-    private static func matchesEntry(_ candidate: Any, command: String) -> Bool {
+    private static func matchesEntry(_ candidate: Any, target: Target) -> Bool {
         guard let dict = candidate as? [String: Any],
               let hooks = dict["hooks"] as? [[String: Any]],
               hooks.count == 1,
               let first = hooks.first,
               first["type"] as? String == "command",
-              first["command"] as? String == command else { return false }
-        return true
+              let cmd = first["command"] as? String else { return false }
+        return cmd == target.command || target.legacyCommands.contains(cmd)
     }
 
     static func isInstalled(clientID: String, helperPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
@@ -298,7 +307,7 @@ enum ClientHookInstaller {
               let hooks = doc["hooks"] as? [String: Any] else { return false }
         return target.events.allSatisfy { event in
             guard let groups = hooks[event] as? [Any] else { return false }
-            return groups.contains { matchesEntry($0, command: target.command) }
+            return groups.contains { matchesEntry($0, target: target) }
         }
     }
 
@@ -337,13 +346,13 @@ enum ClientHookInstaller {
                 throw AIChatError.storage("请检查 hooks.\(event) 字段格式。")
             }
             if install {
-                if !groups.contains(where: { matchesEntry($0, command: target.command) }) {
+                if !groups.contains(where: { matchesEntry($0, target: target) }) {
                     groups.append(entry)
                     hooks[event] = groups
                     changed = true
                 }
             } else {
-                let filtered = groups.filter { !matchesEntry($0, command: target.command) }
+                let filtered = groups.filter { !matchesEntry($0, target: target) }
                 if filtered.count != groups.count {
                     if filtered.isEmpty { hooks.removeValue(forKey: event) }
                     else { hooks[event] = filtered }

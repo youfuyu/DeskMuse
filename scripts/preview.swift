@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 @main struct Preview {
     @MainActor static func main() throws {
         _ = NSApplication.shared
-        let root = URL(fileURLWithPath:"Characters/chatgpt")
+        let role = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("--") } ?? "chatgpt"
+        let root = URL(fileURLWithPath:"Characters/" + role)
         let art = try Catalog(root)
         let body = CommandLine.arguments.contains("--body")
         let gestures = CommandLine.arguments.contains("--gestures")

@@ -234,7 +234,7 @@ struct AIChatConfig: Codable, Equatable, Sendable {
 
     init(
         activeProviderID: String? = nil,
-        providers: [AIProviderProfile] = [AIProviderTemplate.deepseek.makeProfile()],
+        providers: [AIProviderProfile] = [AIProviderTemplate.custom.makeProfile()],
         systemPrompt: String = Self.defaultSystemPrompt,
         characterPrompts: [String: String] = [:],
         showReplyBubble: Bool = false,
@@ -244,7 +244,7 @@ struct AIChatConfig: Codable, Equatable, Sendable {
         doubleClickOpensChat: Bool = true,
         globalHotkeyEnabled: Bool = true
     ) {
-        let nonEmpty = providers.isEmpty ? [AIProviderTemplate.deepseek.makeProfile()] : providers
+        let nonEmpty = providers.isEmpty ? [AIProviderTemplate.custom.makeProfile()] : providers
         self.providers = nonEmpty
         if let activeProviderID, nonEmpty.contains(where: { $0.id == activeProviderID }) {
             self.activeProviderID = activeProviderID
@@ -270,7 +270,7 @@ struct AIChatConfig: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let decodedProviders = try c.decodeIfPresent([AIProviderProfile].self, forKey: .providers) ?? []
-        let nonEmpty = decodedProviders.isEmpty ? [AIProviderTemplate.deepseek.makeProfile()] : decodedProviders
+        let nonEmpty = decodedProviders.isEmpty ? [AIProviderTemplate.custom.makeProfile()] : decodedProviders
         providers = nonEmpty
         let requestedActive = try c.decodeIfPresent(String.self, forKey: .activeProviderID)
         if let requestedActive, nonEmpty.contains(where: { $0.id == requestedActive }) {

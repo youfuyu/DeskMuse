@@ -124,11 +124,11 @@ func buildRelease() throws {
     try fm.createDirectory(at: helpers, withIntermediateDirectories: true)
     try fm.createDirectory(at: resources, withIntermediateDirectories: true)
 
-    let helper = helpers.appendingPathComponent("DeskMuseCodex")
-    try fm.copyItem(at: binDir.appendingPathComponent("DeskMuseCodex"), to: helper)
+    let helper = helpers.appendingPathComponent("DeskMuseHook")
+    try fm.copyItem(at: binDir.appendingPathComponent("DeskMuseHook"), to: helper)
     try fm.createSymbolicLink(
-        atPath: helpers.appendingPathComponent("DeskMuseHook").path,
-        withDestinationPath: "DeskMuseCodex"
+        atPath: helpers.appendingPathComponent("DeskMuseCodex").path,
+        withDestinationPath: "DeskMuseHook"
     )
     try fm.copyItem(at: binDir.appendingPathComponent("DeskMuse"), to: mac.appendingPathComponent("DeskMuse"))
 
