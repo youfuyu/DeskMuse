@@ -2,8 +2,8 @@ import Foundation
 
 struct Expressions {
     var base: Pose = .rest
-    var idle: [Pose] = [.reading, .tea, .thinking]
-    var click: [Pose] = [.greet, .happy, .shy, .idea, .confidence]
+    var idle: [Pose] = [.reading, .tea, .thinking, .idea]
+    var click: [Pose] = [.greet, .happy, .idea, .shy, .confidence, .annoyed]
 
     init(_ prefs: UserDefaults? = nil, poses:[Pose] = Pose.standard,
          defaultPose:Pose = .rest, prefix:String = "") {

@@ -17,13 +17,13 @@ struct ClientHookProfile: Codable, Equatable, Identifiable, Sendable {
         ClientHookProfile(
             id: "antigravity",
             name: "Antigravity",
-            summary: "通过 Hook 或命令行事件联动 Antigravity 智能体的思考与执行状态",
+            summary: "默认映射「调研（阅读 + 灵感来了）」，联动 Antigravity 智能体的思考与执行状态",
             isBuiltIn: true
         ),
         ClientHookProfile(
             id: "claude-code",
             name: "Claude Code",
-            summary: "兼容 Claude Code 的 UserPromptSubmit / PreToolUse / Stop 等钩子",
+            summary: "默认映射「AI 对话（打字 + 灵感来了）」，兼容 PreToolUse / Stop 等钩子",
             isBuiltIn: true
         ),
         ClientHookProfile(
@@ -96,8 +96,16 @@ struct ClientHookConfig: Codable, Equatable, Sendable {
         return result
     }
 
+    static func defaultTaskID(for clientID: String) -> String {
+        switch clientID {
+        case "antigravity": return "research"
+        case "claude-code": return "chat"
+        default: return "work"
+        }
+    }
+
     func binding(characterID: String, clientID: String) -> CharacterHookBinding {
-        bindings[characterID]?[clientID] ?? CharacterHookBinding(enabled: true, taskID: "work")
+        bindings[characterID]?[clientID] ?? CharacterHookBinding(enabled: true, taskID: Self.defaultTaskID(for: clientID))
     }
 
     mutating func setBinding(_ binding: CharacterHookBinding, characterID: String, clientID: String) {

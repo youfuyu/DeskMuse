@@ -101,6 +101,9 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
     #expect(config.clients.map(\.id).contains("antigravity"))
     #expect(config.clients.map(\.id).contains("claude-code"))
     #expect(config.clients.map(\.id).contains("cursor"))
+    #expect(config.binding(characterID: "chatgpt", clientID: "antigravity").taskID == "research")
+    #expect(config.binding(characterID: "chatgpt", clientID: "claude-code").taskID == "chat")
+    #expect(config.binding(characterID: "chatgpt", clientID: "codex").taskID == "work")
 
     try config.addCustomClient(id: "windsurf", name: "Windsurf")
     config.setBinding(CharacterHookBinding(enabled: true, taskID: "research"), characterID: "chatgpt", clientID: "antigravity")
