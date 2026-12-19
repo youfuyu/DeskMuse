@@ -55,7 +55,7 @@ if command == "status" && args.count == 1 {
         exit(2)
     }
     let session = optionValue("--session", in: args) ?? env["DESKMUSE_SESSION"] ?? "default"
-    let turn = optionValue("--turn", in: args) ?? env["DESKMUSE_TURN"] ?? "turn"
+    let turn = optionValue("--turn", in: args) ?? env["DESKMUSE_TURN"] ?? (client == "codex" ? "turn" : nil)
     if let port = HookPort.remote(portName),
        let event = HookSignal.make(client: client, phase: phase, session: session, turn: phase == .sessionEnd ? nil : turn) {
         HookPort.post(event, to: port)

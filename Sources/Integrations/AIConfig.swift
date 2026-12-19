@@ -361,7 +361,7 @@ enum SecureLocalFile {
         return (try? FileManager.default.attributesOfItem(atPath: target.path))?[.modificationDate] as? Date
     }
 
-    static func writeAtomic0600(_ data: Data, to url: URL) throws {
+    static func writeAtomic0600(_ data: Data, to url: URL, replace: Bool = true) throws {
         let fm = FileManager.default
         let home = url.deletingLastPathComponent()
         if !fm.fileExists(atPath: home.path) {
@@ -400,7 +400,8 @@ enum SecureLocalFile {
         closed = true
 
         try rejectSymlink(url)
-        guard rename(temp.path, url.path) == 0 else {
+        let result = replace ? rename(temp.path, url.path) : renamex_np(temp.path, url.path, UInt32(RENAME_EXCL))
+        guard result == 0 else {
             throw AIChatError.storage("保存文件失败：\(String(cString: strerror(errno)))")
         }
     }
@@ -431,26 +432,44 @@ struct AIConfigStore: Sendable {
         SecureLocalFile.modificationDate(url) ?? SecureLocalFile.modificationDate(legacyConfigURL)
     }
 
-    func load() -> AIChatConfig {
-        if (try? SecureLocalFile.rejectSymlink(url)) != nil,
-           let data = try? Data(contentsOf: url),
-           let config = try? JSONDecoder().decode(AIChatConfig.self, from: data) {
+    // Only ENOENT permits migration. An unreadable or half-written current file
+    // must survive both startup and subsequent auto-saves from the menus.
+    private func currentConfig() throws -> AIChatConfig? {
+        try SecureLocalFile.rejectSymlink(url)
+        do {
+            let data = try Data(contentsOf: url)
+            let config = try JSONDecoder().decode(AIChatConfig.self, from: data)
+            try config.validateForSave()
             return config
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        } catch {
+            throw AIChatError.storage("无法读取 ai.json，原文件已保留。请检查文件内容和权限后重新加载。")
         }
+    }
+
+    func load() throws -> AIChatConfig {
+        if let current = try currentConfig() { return current }
         if let migrated = loadLegacyDeepSeekConfig() {
-            try? save(migrated)
+            // A concurrent first launch may have created ai.json since the read.
+            try write(migrated, replace: false)
             return migrated
         }
         return AIChatConfig()
     }
 
     func save(_ config: AIChatConfig) throws {
+        let existing = try currentConfig()
+        try write(config, replace: existing != nil)
+    }
+
+    private func write(_ config: AIChatConfig, replace: Bool) throws {
         try config.validateForSave()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         var data = try encoder.encode(config.sanitized())
         data.append(0x0A)
-        try SecureLocalFile.writeAtomic0600(data, to: url)
+        try SecureLocalFile.writeAtomic0600(data, to: url, replace: replace)
     }
 
     func loadThreads() -> [AIConversationThread] {

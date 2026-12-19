@@ -132,7 +132,8 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
     try fm.createDirectory(at: claudeDir, withIntermediateDirectories: true)
     let claudeSettings = claudeDir.appendingPathComponent("settings.json")
     try Data(#"{"theme":"dark","permissions":{"allow":["Read"]}}"#.utf8).write(to: claudeSettings)
-    let helper = "/Applications/DeskMuse.app/Contents/Helpers/DeskMuseHook"
+    let helper = home.appendingPathComponent("DeskMuseHook").path
+    try #require(fm.createFile(atPath: helper, contents: Data(), attributes: [.posixPermissions: 0o700]))
     #expect(!ClientHookInstaller.isInstalled(clientID: "claude-code", helperPath: helper, home: home))
     _ = try ClientHookInstaller.install(clientID: "claude-code", helperPath: helper, home: home)
     #expect(ClientHookInstaller.isInstalled(clientID: "claude-code", helperPath: helper, home: home))
@@ -168,4 +169,106 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
     source.syncBindings()
     #expect(source.activeCount == 1 && source.activeCount(for: "antigravity") == 0)
     #expect(center.engine.foreground?.task == "work")
+}
+
+@MainActor @Test func repeatedSessionOnlyHooksAllocateOneRunPerTurn() throws {
+    let center = TaskCenter()
+    let source = ClientHookSource(portName: nil)
+    center.connect(source)
+    var completed = 0
+    center.onChange = { if $0.result == .success("work") { completed += 1 } }
+    func receive(_ name: String) throws {
+        let data = try JSONEncoder().encode(["hook_event_name": name, "session_id": "same"])
+        let event = try #require(HookSignal.parse(data, client: "claude-code"))
+        let wire = try JSONEncoder().encode(event)
+        source.receive(try JSONDecoder().decode(HookSignal.self, from: wire), at: 1)
+    }
+    var keys = Set<TaskRun.Key>()
+    for _ in 1...3 {
+        try receive("UserPromptSubmit")
+        let key = try #require(center.engine.foreground?.key)
+        #expect(keys.insert(key).inserted)
+        try receive("PreToolUse")
+        #expect(center.engine.foreground?.key == key)
+        #expect(center.engine.foreground?.phase == .working)
+        try receive("Stop")
+        try receive("Stop")
+        #expect(center.engine.runs.isEmpty)
+    }
+    #expect(completed == 3)
+    #expect(HookSignal.make(client: "codex", phase: .working, session: "s") == nil)
+}
+
+@Test func hookInstallerUsesInjectedHomeAndMigratesGeneratedCommands() throws {
+    let fm = FileManager.default
+    let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: home) }
+    let helper = home.appendingPathComponent("system/DeskMuseHook")
+    try fm.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try #require(fm.createFile(atPath: helper.path, contents: Data(), attributes: [.posixPermissions: 0o700]))
+    let outside = home.appendingPathComponent("external")
+    let env = ["CLAUDE_CONFIG_DIR": outside.path, "CODEX_HOME": outside.path]
+    for client in ["codex", "claude-code"] {
+        let target = try #require(ClientHookInstaller.target(for: client, helperPath: helper.path, home: home, environment: env))
+        #expect(target.configURL.deletingLastPathComponent().path != outside.path)
+        let normal = try #require(ClientHookInstaller.target(for: client, helperPath: helper.path, environment: env))
+        #expect(normal.configURL.deletingLastPathComponent().path == outside.path)
+        let file = try ClientHookInstaller.install(clientID: client, helperPath: helper.path, home: home)
+        #expect(file == target.configURL)
+        let original = try Data(contentsOf: file)
+        let old = home.appendingPathComponent("Applications/DeskMuse.app/Contents/Helpers/DeskMuseCodex").path
+        let oldExecutable = client == "codex" ? old : "'\(old)'"
+        let legacy = target.command.replacingOccurrences(of: "'\(helper.path)'", with: oldExecutable)
+        var doc = try #require(JSONSerialization.jsonObject(with: original) as? [String: Any])
+        var hooks = try #require(doc["hooks"] as? [String: [[String: [[String: Any]]]]])
+        for event in target.events {
+            var entry = try #require(hooks[event]?.first)
+            entry["hooks"]?[0]["command"] = legacy
+            hooks[event] = [entry, entry]
+        }
+        doc["hooks"] = hooks
+        try JSONSerialization.data(withJSONObject: doc).write(to: file)
+        #expect(!ClientHookInstaller.isInstalled(clientID: client, helperPath: helper.path, home: home))
+        _ = try ClientHookInstaller.install(clientID: client, helperPath: helper.path, home: home)
+        #expect(try Data(contentsOf: file) == original)
+        #expect(ClientHookInstaller.isInstalled(clientID: client, helperPath: helper.path, home: home))
+        // Exercise the actual Python installer against the GUI-generated file.
+        let cli = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("scripts/hooks")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.environment = ["PATH": "/usr/bin:/bin", "HOME": home.path, "CODEX_HOME": home.appendingPathComponent(".codex").path,
+                               "CLAUDE_CONFIG_DIR": home.appendingPathComponent(".claude").path]
+        process.arguments = ["python3", "-c", """
+        import contextlib, io, runpy, sys
+        from pathlib import Path
+        run = runpy.run_path(sys.argv[1])["run"]
+        folders = (Path(sys.argv[2]).parent, Path.home()/"Applications/DeskMuse.app/Contents/Helpers")
+        config = Path(sys.argv[3])
+        def cli(mode):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                run(mode, sys.argv[4], folders)
+            return output.getvalue()
+        before = config.read_bytes()
+        cli("install")
+        assert config.read_bytes() == before
+        cli("remove")
+        assert not config.exists() or config.read_text().strip() == "{}"
+        config.write_bytes(Path(sys.argv[5]).read_bytes())
+        assert "需重新安装" in cli("check")
+        cli("install")
+        assert "已配置" in cli("check")
+        """, cli.path, helper.path, file.path, client, home.appendingPathComponent("old.json").path]
+        try JSONSerialization.data(withJSONObject: doc).write(to: home.appendingPathComponent("old.json"))
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        #expect(ClientHookInstaller.isInstalled(clientID: client, helperPath: helper.path, home: home))
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: helper.path)
+        #expect(!ClientHookInstaller.isInstalled(clientID: client, helperPath: helper.path, home: home))
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        _ = try ClientHookInstaller.remove(clientID: client, helperPath: helper.path, home: home)
+        #expect(!ClientHookInstaller.isInstalled(clientID: client, helperPath: helper.path, home: home))
+    }
 }

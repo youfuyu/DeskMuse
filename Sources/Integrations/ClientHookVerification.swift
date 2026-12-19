@@ -42,6 +42,18 @@ extension App {
         try send("Interrupt", turn: "next")
         precondition(model.taskPose == nil && !model.speaking && taskCenter.engine.runs.isEmpty)
 
+        // Each hook starts a separate process. Session-only clients must work
+        // across multiple turns even when their payloads are byte-for-byte identical.
+        for _ in 1...2 {
+            for name in ["UserPromptSubmit", "PreToolUse", "Stop"] {
+                let payload = try JSONEncoder().encode(["hook_event_name": name, "session_id": "same"])
+                try runHelper(["hook", "--client", "claude-code"], stdin: payload)
+                precondition(hooks.activeCount == (name == "Stop" ? 0 : 1))
+                precondition(taskCenter.engine.runs.count == hooks.activeCount)
+            }
+        }
+        print("PASS: consecutive Claude Code turns without turn_id over helper IPC")
+
         // Verify multi-client routing via DeskMuseHook (Antigravity mapped to "research", then disabled).
         var customHooks = hookConfig
         customHooks.setBinding(CharacterHookBinding(enabled: true, taskID: "research"), characterID: catalog.info.id, clientID: "antigravity")

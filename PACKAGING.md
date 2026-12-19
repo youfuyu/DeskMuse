@@ -11,7 +11,7 @@
 
 1. **自动识别项目元信息**：
    - `APP_NAME` & `BUNDLE_ID`：依次检查 `Info.plist`（`CFBundleName` / `CFBundleIdentifier`）、`*.xcodeproj/project.pbxproj`、`src-tauri/tauri.conf.json`（`productName` / `identifier`）或 `package.json`（`build.appId`）。
-   - 收集曾使用过的旧 Bundle ID（若有）填入 `LEGACY_BUNDLE_IDS`。
+   - 收集曾使用过的旧 Bundle ID（若有）加入清理脚本的 `IDS` 集合。
 2. **落地第 1 层（构建期隔离与注销）**：
    - 测试/校验脚本在系统临时目录组装 `.app`，默认只验证不安装；显式 `--install` 才安装到 `/Applications/<APP_NAME>.app`。
    - 构建脚本启动时清扫上次强杀遗留的临时目录（`lsregister -u` + 删除），结束 `defer`/`trap` 中**先 `lsregister -u` 再删除临时目录**。
@@ -40,7 +40,7 @@
 ### 通用原则
 - **不在仓库根目录或追踪路径组装 `.app`**；使用 `$TMPDIR/<APP_NAME>-build-<UUID>` 或受忽略的构建目录。
 - **测试脚本默认只验证、不安装**：日常通过正式 `.dmg` 拖入 `/Applications/<APP_NAME>.app`；仅显式传 `--install` 时才覆盖安装到 `/Applications/<APP_NAME>.app`。
-- **启动清残 + 退出注销闭环**：因为 `SIGKILL` / 断电会跳过退出清理，每次构建启动时先清扫早于 5 分钟的同前缀残留目录并 `lsregister -u`；退出前在 `defer` / `trap EXIT` 里**先 `lsregister -u <temp.app>` 再 `rm -rf`**。
+- **启动清残 + 退出注销闭环**：每个构建持有自己的临时目录锁。清扫时只处理名字匹配、归当前用户所有且能独占锁文件的目录。退出前先用 `lsregister -u` 注销，再删除目录。未标记的旧目录保留，避免误删。
 
 ### Swift 构建脚本模板
 
@@ -54,31 +54,34 @@ func unregisterBundle(_ url: URL) {
     proc.arguments = ["-u", url.path]
     proc.standardOutput = FileHandle.nullDevice
     proc.standardError = FileHandle.nullDevice
-    try? proc.run()
-    proc.waitUntilExit()
+    do { try proc.run(); proc.waitUntilExit() } catch { return }
 }
 
-// 1) 启动时清理历史异常残留（>5 分钟）
-if let entries = try? FileManager.default.contentsOfDirectory(
-    at: FileManager.default.temporaryDirectory,
-    includingPropertiesForKeys: [.contentModificationDateKey],
-    options: [.skipsHiddenFiles]
-) {
-    let cutoff = Date().addingTimeInterval(-300)
-    for dir in entries where dir.lastPathComponent.hasPrefix("<APP_NAME>-build-") {
-        let mtime = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-        if mtime < cutoff {
-            unregisterBundle(dir.appendingPathComponent("<APP_NAME>.app"))
-            try? FileManager.default.removeItem(at: dir)
-        }
-    }
+// 在项目根目录的构建函数内执行。发布时将 build 改成 release。
+let projectLock = open(".", O_RDONLY | O_SHLOCK | O_CLOEXEC)
+guard projectLock >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+defer { close(projectLock) }
+let work = FileManager.default.temporaryDirectory.appendingPathComponent("<APP_NAME>-build-" + UUID().uuidString)
+try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+let lease = open(work.appendingPathComponent(".build.lock").path,
+                 O_CREAT | O_EXCL | O_EXLOCK | O_WRONLY | O_CLOEXEC, 0o600)
+guard lease >= 0 else {
+    let code = errno
+    try? FileManager.default.removeItem(at: work)
+    throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
 }
-
-// 2) 本次构建退出前先注销再删目录
+defer { close(lease) }
 defer {
     unregisterBundle(work.appendingPathComponent("<APP_NAME>.app"))
+    unregisterBundle(work.appendingPathComponent("dmg-root/<APP_NAME>.app"))
     try? FileManager.default.removeItem(at: work)
 }
+let sweep = Process()
+sweep.executableURL = URL(fileURLWithPath: "scripts/clean")
+sweep.arguments = ["--scratch-only"]
+try sweep.run()
+sweep.waitUntilExit()
+// 在此构建并验证，持续持锁至退出。
 ```
 
 ### Shell（Xcode / Tauri / Electron）`trap` 模板
@@ -97,9 +100,9 @@ trap cleanup EXIT INT TERM
 ## 第 2 层：配置化清理与 `post-commit` 自动钩子（Clean-time Hygiene）
 
 ### 设计原则
-1. **顶部参数自动探测**：默认从 `Info.plist` 读取 `APP_NAME` 与 `BUNDLE_ID`，其余配置（历史旧 ID、保留子目录、临时目录前缀）集中放在文件顶部 8 行，脚本主体零硬编码。
+1. **顶部参数自动探测**：默认从 `Info.plist` 读取 `APP_NAME` 与 `BUNDLE_ID`，在文件顶部设置旧 ID、保留子目录和临时目录命名规则。
 2. **只删构建产物，不误删用户文件**：
-   - 删除仓库内构建产物（`.build/` 除白名单子目录、`dist/*.app` / `.dmg` / `.zip`、`build/`、`target/`）、临时构建目录、以及与 `/Applications/<APP_NAME>.app` 重复的 `~/Applications/<APP_NAME>.app`（核验 Bundle ID 后才删）；
+   - 跳过符号链接指向的构建目录。回收 `.build/` 缓存时保留白名单。仅处理符合项目命名的发布包。删除应用副本前检查 Bundle ID 和可执行文件名，删除用户目录副本前还需核实系统目录的应用身份。
    - 对于 `~/Downloads/`、`/Volumes/`、`DerivedData/` 里的同名包，**只从 Launch Services 注销（`-u`）不乱删用户文件**。
 3. **精准块解析，绝不用全局重建**：
    - 解析 `lsregister -dump` 时按分隔线分块，**只匹配本应用白名单 Bundle ID**，逐条 `-u` 注销所有非 `/Applications/<APP_NAME>.app` 的记录，最后执行 `lsregister -f /Applications/<APP_NAME>.app` 钉死唯一权威入口。
@@ -126,172 +129,217 @@ git config core.hooksPath .githooks
 
 ### 完整可复制的通用 `scripts/clean` 模板
 
-复制到目标仓库的 `scripts/clean`（`chmod +x scripts/clean`），只需按需修改顶部 `# === Project Config ===` 区块：
+复制到目标仓库的 `scripts/clean` 并执行 `chmod +x scripts/clean`。需要 Python 3 和项目根目录的 `Info.plist`。按实际项目调整 `IDS`、`PRESERVE`、`ARCHIVE` 和可执行文件名。构建进程和清理脚本须使用相同锁文件名。本页通用模板使用 `.build.lock`，DeskMuse 仓库使用 `.deskmuse-build.lock`。
 
-```zsh
-#!/bin/zsh
-# Reusable macOS build artifact cleaner & Launch Services deduplicator.
-set -euo pipefail
-setopt nullglob dotglob
+```python
+#!/usr/bin/env python3
+"""Clean project outputs. Never follow build-root links or guess liveness from mtime."""
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
 
-root="${0:A:h:h}"
-cd "$root"
+ROOT = Path(__file__).resolve().parent.parent
+LSREG = Path("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister")
+with Path(os.environ.get("INFO_PLIST") or ROOT / "Info.plist").open("rb") as stream:
+    INFO = plistlib.load(stream)
+NAME = os.environ.get("APP_NAME") or INFO["CFBundleName"]
+if not NAME or "/" in NAME or NAME in (".", ".."):
+    raise ValueError("无效的应用名称")
+IDS = {os.environ.get("BUNDLE_ID") or INFO["CFBundleIdentifier"]}
+CANONICAL = Path("/Applications") / (NAME + ".app")
+DUPLICATE = Path.home() / "Applications" / CANONICAL.name
+SCRATCH = re.compile(re.escape(NAME) + r"-(?:build|release)-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+ARCHIVE = re.compile(re.escape(NAME) + r"-[0-9a-zA-Z._-]+-macos-(?:arm64|universal)\.(?:zip|dmg)")
+PRESERVE = {"pack-backups"}
 
-# === Project Config (customize only this block) ===
-INFO_PLIST="${INFO_PLIST:-$root/Info.plist}"
-APP_NAME="${APP_NAME:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$INFO_PLIST" 2>/dev/null || basename "$root")}"
-BUNDLE_ID="${BUNDLE_ID:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO_PLIST" 2>/dev/null || true)}"
-LEGACY_BUNDLE_IDS=()                      # e.g. ("com.example.OldAppName")
-TMP_PREFIXES=("${APP_NAME}-build-" "${APP_NAME}-release-")
-PRESERVE_BUILD_SUBDIRS=()                 # Subdirs inside .build/ to preserve
-EXTRA_BUILD_DIRS=("build" "src-tauri/target/release/bundle/macos")
-CANONICAL_APP="/Applications/${APP_NAME}.app"
-USER_DUPLICATE_APP="$HOME/Applications/${APP_NAME}.app"
-# ==================================================
 
-LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+def directory(path):
+    return not path.is_symlink() and path.is_dir()
 
-quiet=0
-clean_all=0
-for arg in "$@"; do
-    case "$arg" in
-        --quiet|-q) quiet=1 ;;
-        --all) clean_all=1 ;;
-        -h|--help) echo "Usage: scripts/clean [--quiet] [--all]"; exit 0 ;;
-        *) echo "Unknown option: $arg" >&2; exit 2 ;;
-    esac
-done
 
-unregister_bundle() {
-    [ -x "$LSREG" ] && "$LSREG" -u "$1" >/dev/null 2>&1 || true
-}
+def known_app(path):
+    contents = path / "Contents"
+    info = contents / "Info.plist"
+    if not directory(path) or not directory(contents) or info.is_symlink() or not info.is_file():
+        return False
+    try:
+        with info.open("rb") as stream:
+            doc = plistlib.load(stream)
+        return isinstance(doc, dict) and doc.get("CFBundleIdentifier") in IDS and doc.get("CFBundleExecutable") == NAME
+    except (OSError, ValueError, plistlib.InvalidFileException, TypeError):
+        return False
 
-is_preserved_subdir() {
-    local keep
-    for keep in "${PRESERVE_BUILD_SUBDIRS[@]}"; do [[ "$1" == "$keep" ]] && return 0; done
-    return 1
-}
 
-matches_known_bundle_id() {
-    [ -n "$1" ] || return 1
-    [[ -n "$BUNDLE_ID" && "$1" == "$BUNDLE_ID" ]] && return 0
-    local legacy
-    for legacy in "${LEGACY_BUNDLE_IDS[@]}"; do [[ "$1" == "$legacy" ]] && return 0; done
-    return 1
-}
+def register(flag, path):
+    if os.access(LSREG, os.X_OK):
+        subprocess.run([LSREG, flag, path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-cleaned=()
 
-# 1) Remove local SwiftPM .build/ cache while preserving whitelisted subdirs
-if [ -d ".build" ]; then
-    for entry in .build/*; do
-        is_preserved_subdir "${entry:t}" && continue
-        rm -rf "$entry"
-        cleaned+=("$entry")
-    done
-    remaining=(.build/*)
-    (( ${#remaining[@]} == 0 )) && rmdir .build 2>/dev/null || true
-fi
+def remove_app(path):
+    if known_app(path):
+        register("-u", path)
+        shutil.rmtree(path)
+        return 1
+    return 0
 
-# 2) Unregister and remove stray .app bundles in repo root, dist/, and extra build dirs
-for app in "$root"/*.app; do
-    unregister_bundle "$app"; rm -rf "$app"; cleaned+=("${app:t}")
-done
 
-if [ -d "dist" ]; then
-    for app in dist/*.app dist/*/*.app; do
-        unregister_bundle "$app"; rm -rf "$app"; cleaned+=("$app")
-    done
-    for item in dist/release-* dist/*.dmg dist/*.zip dist/SHA256SUMS.txt; do
-        rm -rf "$item"; cleaned+=("$item")
-    done
-    remaining=(dist/*)
-    (( ${#remaining[@]} == 0 )) && rmdir dist 2>/dev/null || true
-fi
-
-for extra in "${EXTRA_BUILD_DIRS[@]}"; do
-    [ -d "$extra" ] || continue
-    for app in "$extra"/*.app "$extra"/*/*.app; do
-        unregister_bundle "$app"; rm -rf "$app"; cleaned+=("$app")
-    done
-done
-
-# 3) Unregister and remove leftover temp build/release scratch dirs
-tmp_base="${TMPDIR:-/tmp}"; tmp_base="${tmp_base%/}"
-for prefix in "${TMP_PREFIXES[@]}"; do
-    for dir in "$tmp_base"/"${prefix}"*; do
-        [ -d "$dir" ] || continue
-        if (( quiet && !clean_all )) && [ -n "$(find "$dir" -maxdepth 0 -mmin -1 2>/dev/null)" ]; then
+def sweep(base):
+    removed = 0
+    for path in base.iterdir():
+        if not SCRATCH.fullmatch(path.name) or not directory(path):
             continue
-        fi
-        for nested_app in "$dir"/*.app "$dir"/*/*.app; do unregister_bundle "$nested_app"; done
-        rm -rf "$dir"; cleaned+=("$dir")
-    done
-done
+        # The builder creates and exclusively locks this file in one open(2).
+        # Directories from unrelated tools and older, unmarked builds are left alone.
+        lock = path / ".build.lock"
+        try:
+            if path.lstat().st_uid != os.getuid() or not stat.S_ISREG(lock.lstat().st_mode):
+                continue
+            fd = os.open(lock, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            continue
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if not os.path.samestat(os.fstat(fd), lock.lstat()):
+                    continue
+            except OSError:
+                continue
+            for folder in (path, path / "dmg-root"):
+                app = folder / CANONICAL.name
+                if directory(folder) and known_app(app):
+                    register("-u", app)
+            shutil.rmtree(path)
+            removed += 1
+        finally:
+            os.close(fd)
+    return removed
 
-# 4) Remove duplicate ~/Applications/<App>.app when /Applications/<App>.app exists
-if [ -d "$CANONICAL_APP" ] && [ -d "$USER_DUPLICATE_APP" ] && [ ! -L "$USER_DUPLICATE_APP" ]; then
-    bid="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$USER_DUPLICATE_APP/Contents/Info.plist" 2>/dev/null || true)"
-    if matches_known_bundle_id "$bid"; then
-        unregister_bundle "$USER_DUPLICATE_APP"; rm -rf "$USER_DUPLICATE_APP"; cleaned+=("$USER_DUPLICATE_APP")
-    fi
-fi
 
-# 5) Prune stale Launch Services entries for whitelisted Bundle IDs, then pin canonical app
-ls_pruned=0
-if [ -x "$LSREG" ] && command -v python3 >/dev/null 2>&1; then
-    target_ids=()
-    [ -n "$BUNDLE_ID" ] && target_ids+=("$BUNDLE_ID")
-    target_ids+=("${LEGACY_BUNDLE_IDS[@]}")
+def clean_archives(folder):
+    removed = 0
+    for item in folder.iterdir():
+        if not item.is_symlink() and item.is_file() and ARCHIVE.fullmatch(item.name):
+            item.unlink()
+            removed += 1
+    sums = folder / "SHA256SUMS.txt"
+    if not sums.is_symlink() and sums.is_file() and sums.stat().st_size < 8192:
+        lines = sums.read_text(errors="replace").splitlines()
+        if lines and all(re.fullmatch(r"[0-9a-f]{64}  " + ARCHIVE.pattern, line) for line in lines):
+            sums.unlink()
+            removed += 1
+    return removed
 
-    stale_paths=("${(@f)$(python3 - "$LSREG" "$CANONICAL_APP" "${target_ids[@]}" <<'PY'
-import os, re, subprocess, sys
 
-lsreg, canonical_app = sys.argv[1], sys.argv[2]
-target_ids = {x for x in sys.argv[3:] if x}
-if not target_ids:
-    sys.exit(0)
-canonical_exists = os.path.isdir(canonical_app)
-proc = subprocess.run([lsreg, "-dump"], capture_output=True, text=True)
-if proc.returncode != 0:
-    sys.exit(0)
+def remove_empty(folder):
+    if not any(folder.iterdir()):
+        folder.rmdir()
 
-ephemeral = ("/DerivedData/", "/Build/Products/", "/var/folders/", "/tmp/", "/Volumes/", "/.build/", "/dist/", "/target/")
-seen = set()
-for block in re.split(r"-{20,}", proc.stdout):
-    ident_m = re.search(r"^\s*identifier:\s*(\S+)\s*$", block, re.MULTILINE)
-    if not ident_m or ident_m.group(1) not in target_ids:
-        continue
-    path_m = re.search(r"^\s*path:\s*(.+?)\s+\(0x[0-9a-fA-F]+\)\s*$", block, re.MULTILINE)
-    if not path_m:
-        continue
-    path = path_m.group(1).strip()
-    if path == canonical_app:
-        continue
-    if canonical_exists or any(m in path for m in ephemeral) or not os.path.exists(path):
-        if path not in seen:
-            seen.add(path)
-            print(path)
-PY
-)}")
-    for stale in "${stale_paths[@]}"; do
-        [ -n "$stale" ] || continue
-        unregister_bundle "$stale"
-        ls_pruned=$((ls_pruned + 1))
-    done
-    [ -d "$CANONICAL_APP" ] && "$LSREG" -f "$CANONICAL_APP" >/dev/null 2>&1 || true
-fi
 
-if (( ${#cleaned[@]} > 0 || ls_pruned > 0 )); then
-    if (( quiet )); then
-        echo "${APP_NAME} post-commit: cleaned ${#cleaned[@]} artifact(s), ${ls_pruned} Launch Services entry(ies)"
-    else
-        echo "Cleaned ${#cleaned[@]} artifact(s), unregistered ${ls_pruned} Launch Services entry(ies)."
-        [ -d "$CANONICAL_APP" ] && echo "Pinned: $CANONICAL_APP"
-    fi
-elif (( !quiet )); then
-    echo "Clean: workspace and Launch Services only reference canonical installation."
-fi
+def local_outputs(clean_all):
+    removed = remove_app(ROOT / CANONICAL.name)
+    build = ROOT / ".build"
+    if directory(build):
+        for item in build.iterdir():
+            if item.name in PRESERVE:
+                continue
+            if item.suffix == ".app":
+                removed += remove_app(item)
+            else:
+                if directory(item):
+                    shutil.rmtree(item)
+                else:
+                    item.unlink()
+                removed += 1
+        remove_empty(build)
+    dist = ROOT / "dist"
+    if directory(dist):
+        removed += remove_app(dist / CANONICAL.name)
+        removed += clean_archives(dist)
+        for item in dist.iterdir():
+            if item.name.startswith("release-") and directory(item):
+                count = clean_archives(item)
+                if count:
+                    removed += count
+                    remove_empty(item)
+            elif clean_all and item.suffix == ".gif" and not item.is_symlink() and item.is_file():
+                item.unlink()
+                removed += 1
+        remove_empty(dist)
+    cache = ROOT / "scripts/__pycache__"
+    if directory(cache.parent) and directory(cache):
+        shutil.rmtree(cache)
+        removed += 1
+    if directory(DUPLICATE.parent) and known_app(CANONICAL) and known_app(DUPLICATE):
+        if not DUPLICATE.samefile(CANONICAL):
+            removed += remove_app(DUPLICATE)
+    return removed
+
+
+def prune_registrations():
+    if not os.access(LSREG, os.X_OK):
+        return 0
+    proc = subprocess.run([LSREG, "-dump"], capture_output=True, text=True, errors="replace")
+    if proc.returncode != 0:
+        return 0
+    canonical_exists = known_app(CANONICAL)
+    markers = ("/DerivedData/", "/Build/Products/", "/var/folders/", "/tmp/", "/Volumes/", "/.build/", "/dist/", "/target/")
+    stale = set()
+    for block in re.split(r"-{20,}", proc.stdout):
+        ident = re.search(r"^\s*identifier:\s*(\S+)\s*$", block, re.MULTILINE)
+        if not ident or ident.group(1) not in IDS:
+            continue
+        match = re.search(r"^\s*path:\s*(.+?)\s+\(0x[0-9a-fA-F]+\)\s*$", block, re.MULTILINE)
+        if not match:
+            continue
+        path = Path(match.group(1).strip())
+        if path == CANONICAL or not path.is_absolute():
+            continue
+        if path.exists() and any(SCRATCH.fullmatch(part) for part in path.parts):
+            continue
+        if canonical_exists or any(m in str(path) for m in markers) or not path.exists():
+            stale.add(path)
+    for path in stale:
+        register("-u", path)
+    if canonical_exists:
+        register("-f", CANONICAL)
+    return len(stale)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--quiet", "-q", action="store_true")
+    parser.add_argument("--all", action="store_true")
+    parser.add_argument("--scratch-only", action="store_true")
+    args = parser.parse_args()
+    removed = sweep(Path(os.environ.get("TMPDIR") or tempfile.gettempdir()))
+    if args.scratch_only:
+        return
+    # Shared by build/release for their whole lifetime, including writing dist/.
+    fd = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if not args.quiet:
+                print("构建或清理正在进行，已跳过本地清理。")
+            return
+        removed += local_outputs(args.all)
+        pruned = prune_registrations()
+    finally:
+        os.close(fd)
+    if removed or pruned or not args.quiet:
+        print(f"{NAME} 已清理 {removed} 项构建产物，注销 {pruned} 条 Launch Services 记录。")
+
+
+if __name__ == "__main__":
+    main()
 ```
 
 ---

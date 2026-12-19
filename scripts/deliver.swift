@@ -24,26 +24,21 @@ func deliver() throws {
         proc.arguments = ["-u", url.path]
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
-        try? proc.run()
-        proc.waitUntilExit()
+        do { try proc.run(); proc.waitUntilExit() } catch { return }
     }
-    // Sweep stale scratch dirs left behind by any earlier SIGKILL/crash (>5m old).
-    if let entries = try? fm.contentsOfDirectory(
-        at: fm.temporaryDirectory,
-        includingPropertiesForKeys: [.contentModificationDateKey],
-        options: [.skipsHiddenFiles]
-    ) {
-        let cutoff = Date().addingTimeInterval(-300)
-        for dir in entries where dir.lastPathComponent.hasPrefix("DeskMuse-build-") {
-            let modified = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            if modified < cutoff {
-                unregisterBundle(dir.appendingPathComponent("DeskMuse.app"))
-                try? fm.removeItem(at: dir)
-            }
-        }
-    }
+    // scripts/clean takes the exclusive side before touching repository outputs.
+    let projectLock = open(".", O_RDONLY | O_SHLOCK | O_CLOEXEC)
+    guard projectLock >= 0 else { throw DeliveryError("无法锁定构建目录。") }
+    defer { close(projectLock) }
     let work = fm.temporaryDirectory.appendingPathComponent("DeskMuse-build-" + UUID().uuidString)
-    try fm.createDirectory(at: work, withIntermediateDirectories: false)
+    try fm.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    let lease = open(work.appendingPathComponent(".deskmuse-build.lock").path,
+                     O_CREAT | O_EXCL | O_EXLOCK | O_WRONLY | O_CLOEXEC, 0o600)
+    guard lease >= 0 else {
+        try? fm.removeItem(at: work)
+        throw DeliveryError("无法锁定临时构建目录。")
+    }
+    defer { close(lease) }
     defer {
         // Always unregister the temporary .app from Launch Services before deleting it
         // so macOS never caches stale build paths under the production Bundle ID.
@@ -71,6 +66,7 @@ func deliver() throws {
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    try run(["scripts/clean", "--scratch-only"])
     let scratch = ["--scratch-path", work.appendingPathComponent("swiftpm").path]
     if test { try run(["swift", "test"] + scratch) }
     let release = ["swift", "build", "-c", "release"] + scratch
@@ -91,7 +87,10 @@ func deliver() throws {
     try fm.copyItem(at: URL(fileURLWithPath: bin).appendingPathComponent("DeskMuse"), to: executable)
     try fm.copyItem(at: URL(fileURLWithPath: "Info.plist"), to: app.appendingPathComponent("Contents/Info.plist"))
     try run(["scripts/packs", "stage", resources.appendingPathComponent("Characters").path])
-    if test { try run(["scripts/test-packs"]) }
+    if test {
+        try run(["scripts/test-packs"])
+        try run(["python3", "scripts/test-clean"])
+    }
     try run(["scripts/icon", resources.path])
     try run(["codesign", "--force", "--sign", "-", app.path])
     try run(["codesign", "--verify", "--strict", app.path])

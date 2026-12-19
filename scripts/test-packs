@@ -89,3 +89,14 @@ test -s previews/fixture/sketch/blink.gif
 test -s previews/fixture/rest/base.png
 grep -q 'sketch/gesture.gif' previews/fixture/index.html
 echo "PASS: isolated CLI edits, backups, conflicts, strict checks, inspect, diff and preview-all"
+
+# The 128th pose is valid. Reject the next before writing to the live pack.
+"$tool" new-character limit "上限" "$art/idea/gesture-1.png" >/dev/null
+for i in {1..126}; do
+    cp -R Characters/limit/Poses/rest "Characters/limit/Poses/p$i"
+done
+"$tool" add-pose limit last "最后" "$art/idea/gesture-2.png" >/dev/null
+expect_error '128' add-pose limit excess "超限" "$art/idea/gesture-2.png"
+test ! -e Characters/limit/Poses/excess
+"$tool" check limit --strict >/dev/null
+echo "PASS: pose count limit and rejection without mutation"

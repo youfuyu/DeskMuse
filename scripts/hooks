@@ -41,8 +41,9 @@ def unique(pairs):
     return dict(pairs)
 
 
-def make_entry(helper: Path, args: str, timeout):
-    exe = shlex.quote(str(helper))
+def make_entry(helper: Path, args: str, timeout, legacy=False):
+    # Same single-quoted command as ClientHookProfile.hookCommand, even for simple paths.
+    exe = shlex.quote(str(helper)) if legacy else "'" + str(helper).replace("'", "'\\''") + "'"
     command = f"if [ -x {exe} ]; then {exe} {args}; fi"
     hook = {"type": "command", "command": command}
     if timeout is not None:
@@ -50,19 +51,23 @@ def make_entry(helper: Path, args: str, timeout):
     return {"hooks": [hook]}
 
 
-def resolve_helper():
-    for folder in HELPER_DIRS:
+def executable(path):
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def resolve_helper(folders):
+    for folder in folders:
         for name in HELPER_NAMES:
             candidate = folder / name
-            if os.access(candidate, os.X_OK):
+            if executable(candidate):
                 return candidate
-    return HELPER_DIRS[0] / HELPER_NAMES[0]
+    return folders[0] / HELPER_NAMES[0]
 
 
-def run(mode: str, client: str):
+def run(mode: str, client: str, folders=HELPER_DIRS):
     if mode == "status":
-        helper = resolve_helper()
-        if not os.access(helper, os.X_OK):
+        helper = resolve_helper(folders)
+        if not executable(helper):
             raise ValueError("未找到已安装的 DeskMuse.app（已检查 /Applications 与 ~/Applications）。")
         os.execv(str(helper), [str(helper), "status"])
     if mode not in ("install", "remove", "check") or client not in TARGETS:
@@ -71,8 +76,8 @@ def run(mode: str, client: str):
     spec = TARGETS[client]
     home = spec["home"]()
     path = home / spec["file"]
-    helper = resolve_helper()
-    if mode == "install" and not os.access(helper, os.X_OK):
+    helper = resolve_helper(folders)
+    if mode == "install" and not executable(helper):
         raise ValueError("请先将 DeskMuse.app 安装到 /Applications（或 ~/Applications）。")
     if path.is_symlink():
         raise ValueError(f"{path.name} 是符号链接，未修改。")
@@ -85,9 +90,10 @@ def run(mode: str, client: str):
     hooks = doc.setdefault("hooks", {})
     primary_entry = make_entry(helper, spec["args"], spec["timeout"])
     known_entries = [
-        make_entry(folder / name, spec["args"], spec["timeout"])
-        for folder in HELPER_DIRS
+        make_entry(folder / name, spec["args"], spec["timeout"], legacy)
+        for folder in folders
         for name in HELPER_NAMES
+        for legacy in (False, True)
     ]
     changed = False
 
@@ -95,18 +101,23 @@ def run(mode: str, client: str):
         groups = hooks.get(name, [])
         if not isinstance(groups, list):
             raise ValueError(f"请检查 hooks.{name}。")
-        has_any = any(e in groups for e in known_entries)
+        managed = [e for e in groups if e in known_entries]
+        current = managed == [primary_entry]
         if mode == "check":
-            print(client, name, "已配置" if has_any else "未配置")
+            ready = current and executable(helper)
+            print(client, name, "已配置" if ready else ("需重新安装" if managed else "未配置"))
             continue
-        if mode == "install" and not has_any:
-            hooks[name] = groups + [primary_entry]
-            changed = True
-        if mode == "remove" and has_any:
-            hooks[name] = [v for v in groups if v not in known_entries]
-            if not hooks[name]:
-                del hooks[name]
-            changed = True
+        if (mode == "install" and current) or (mode == "remove" and not managed):
+            continue
+        position = groups.index(managed[0]) if managed else len(groups)
+        updated = [e for e in groups if e not in known_entries]
+        if mode == "install":
+            updated.insert(position, primary_entry)
+        if updated:
+            hooks[name] = updated
+        else:
+            del hooks[name]
+        changed = True
 
     if changed:
         if not hooks:
@@ -131,13 +142,14 @@ def run(mode: str, client: str):
         print(spec["note"])
 
 
-try:
-    argv = sys.argv[1:]
-    if argv == ["status"]:
-        run("status", "codex")
-    elif len(argv) == 2:
-        run(argv[0], argv[1])
-    else:
-        raise ValueError("用法: scripts/hooks install|remove|check codex|claude-code  或  scripts/hooks status")
-except (ValueError, OSError) as error:
-    sys.exit(str(error))
+if __name__ == "__main__":
+    try:
+        argv = sys.argv[1:]
+        if argv == ["status"]:
+            run("status", "codex")
+        elif len(argv) == 2:
+            run(argv[0], argv[1])
+        else:
+            raise ValueError("用法: scripts/hooks install|remove|check codex|claude-code  或  scripts/hooks status")
+    except (ValueError, OSError) as error:
+        sys.exit(str(error))

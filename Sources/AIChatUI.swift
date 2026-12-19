@@ -31,7 +31,7 @@ struct AIChatView: View {
                 contextBanner(summary)
             }
             messageList
-            if let error = session.statusError {
+            if let error = session.configLoadError ?? session.statusError {
                 errorBar(error)
             }
             Divider()

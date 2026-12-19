@@ -241,7 +241,7 @@ enum ClientHookInstaller {
         let configURL: URL
         let events: [String]
         let command: String
-        let legacyCommands: [String]
+        let knownCommands: Set<String>
         let timeout: Int?
     }
 
@@ -249,38 +249,45 @@ enum ClientHookInstaller {
         clientID == "codex" || clientID == "claude-code"
     }
 
-    private static func shellCommand(helperPath: String, args: String) -> String {
-        let quoted = "'" + helperPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        return "if [ -x \(quoted) ]; then \(quoted) \(args); fi"
-    }
-
-    static func target(for clientID: String, helperPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Target? {
-        let helperURL = URL(fileURLWithPath: helperPath)
-        let legacyPath = helperURL.deletingLastPathComponent().appendingPathComponent("DeskMuseCodex").path
-        switch clientID {
-        case "codex":
-            let codexHome = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
-                ?? home.appendingPathComponent(".codex")
-            return Target(
-                configURL: codexHome.appendingPathComponent("hooks.json"),
-                events: ["PreModelRequest", "PreToolUse", "PostModelRequest", "Stop", "Interrupt", "SessionEnd"],
-                command: shellCommand(helperPath: helperPath, args: "hook"),
-                legacyCommands: legacyPath == helperPath ? [] : [shellCommand(helperPath: legacyPath, args: "hook")],
-                timeout: 2
-            )
-        case "claude-code":
-            let claudeHome = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: $0) }
-                ?? home.appendingPathComponent(".claude")
-            return Target(
-                configURL: claudeHome.appendingPathComponent("settings.json"),
-                events: ["UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"],
-                command: shellCommand(helperPath: helperPath, args: "hook --client claude-code"),
-                legacyCommands: legacyPath == helperPath ? [] : [shellCommand(helperPath: legacyPath, args: "hook --client claude-code")],
-                timeout: nil
-            )
-        default:
-            return nil
+    static func target(for clientID: String, helperPath: String, home: URL? = nil,
+                       environment: [String: String] = ProcessInfo.processInfo.environment) -> Target? {
+        guard let client = ClientHookProfile.builtIn.first(where: { $0.id == clientID }),
+              supportsAutoInstall(clientID) else { return nil }
+        let codex = clientID == "codex"
+        let root = home ?? FileManager.default.homeDirectoryForCurrentUser
+        let override = environment[codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"]
+        let directory: URL
+        // An explicitly injected home owns the entire layout, including client settings.
+        if home == nil, let override, !override.isEmpty {
+            directory = URL(fileURLWithPath: override)
+        } else {
+            directory = root.appendingPathComponent(codex ? ".codex" : ".claude")
         }
+
+        let folders = [
+            URL(fileURLWithPath: helperPath).deletingLastPathComponent(),
+            URL(fileURLWithPath: "/Applications/DeskMuse.app/Contents/Helpers"),
+            root.appendingPathComponent("Applications/DeskMuse.app/Contents/Helpers")
+        ]
+        let command = client.hookCommand(helperPath: helperPath)
+        var known: Set<String> = [command]
+        for folder in folders {
+            for name in ["DeskMuseHook", "DeskMuseCodex"] {
+                let path = folder.appendingPathComponent(name).path
+                let quoted = client.hookCommand(helperPath: path)
+                known.insert(quoted)
+                // Old scripts/hooks used shlex.quote, which omits quotes for safe paths.
+                if path.range(of: #"^[a-zA-Z0-9_@%+=:,./-]+$"#, options: .regularExpression) != nil {
+                    known.insert(quoted.replacingOccurrences(of: "'\(path)'", with: path))
+                }
+            }
+        }
+        return Target(
+            configURL: directory.appendingPathComponent(codex ? "hooks.json" : "settings.json"),
+            events: codex ? ["PreModelRequest", "PreToolUse", "PostModelRequest", "Stop", "Interrupt", "SessionEnd"]
+                          : ["UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"],
+            command: command, knownCommands: known, timeout: codex ? 2 : nil
+        )
     }
 
     private static func hookEntry(command: String, timeout: Int?) -> [String: Any] {
@@ -289,45 +296,57 @@ enum ClientHookInstaller {
         return ["hooks": [hook]]
     }
 
-    private static func matchesEntry(_ candidate: Any, target: Target) -> Bool {
+    private static func managedCommand(_ candidate: Any, target: Target) -> String? {
         guard let dict = candidate as? [String: Any],
               let hooks = dict["hooks"] as? [[String: Any]],
               hooks.count == 1,
               let first = hooks.first,
               first["type"] as? String == "command",
-              let cmd = first["command"] as? String else { return false }
-        return cmd == target.command || target.legacyCommands.contains(cmd)
+              let cmd = first["command"] as? String, target.knownCommands.contains(cmd),
+              NSDictionary(dictionary: dict).isEqual(to: hookEntry(command: cmd, timeout: target.timeout))
+        else { return nil }
+        return cmd
     }
 
-    static func isInstalled(clientID: String, helperPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
-        guard let target = target(for: clientID, helperPath: helperPath, home: home),
+    private static func executable(_ path: String) -> Bool {
+        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        return (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            && FileManager.default.isExecutableFile(atPath: path)
+    }
+
+    static func isInstalled(clientID: String, helperPath: String, home: URL? = nil) -> Bool {
+        guard executable(helperPath),
+              let target = target(for: clientID, helperPath: helperPath, home: home),
               (try? SecureLocalFile.rejectSymlink(target.configURL)) != nil,
               let data = try? Data(contentsOf: target.configURL),
               let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let hooks = doc["hooks"] as? [String: Any] else { return false }
         return target.events.allSatisfy { event in
             guard let groups = hooks[event] as? [Any] else { return false }
-            return groups.contains { matchesEntry($0, target: target) }
+            return groups.compactMap { managedCommand($0, target: target) } == [target.command]
         }
     }
 
-    static func install(clientID: String, helperPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> URL {
+    static func install(clientID: String, helperPath: String, home: URL? = nil) throws -> URL {
         try modify(clientID: clientID, helperPath: helperPath, home: home, install: true)
     }
 
-    static func remove(clientID: String, helperPath: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> URL {
+    static func remove(clientID: String, helperPath: String, home: URL? = nil) throws -> URL {
         try modify(clientID: clientID, helperPath: helperPath, home: home, install: false)
     }
 
-    private static func modify(clientID: String, helperPath: String, home: URL, install: Bool) throws -> URL {
+    private static func modify(clientID: String, helperPath: String, home: URL?, install: Bool) throws -> URL {
         guard let target = target(for: clientID, helperPath: helperPath, home: home) else {
             throw AIChatError.storage("该客户端暂不支持一键写入，请点击「配置示例」复制接入。")
         }
         try SecureLocalFile.rejectSymlink(target.configURL)
         let fm = FileManager.default
+        if install && !executable(helperPath) {
+            throw AIChatError.storage("未找到可执行的 DeskMuseHook，请检查应用安装位置。")
+        }
+        let original = fm.fileExists(atPath: target.configURL.path) ? try Data(contentsOf: target.configURL) : nil
         var doc: [String: Any] = [:]
-        if fm.fileExists(atPath: target.configURL.path) {
-            let data = try Data(contentsOf: target.configURL)
+        if let data = original {
             guard let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 throw AIChatError.storage("请检查 \(target.configURL.lastPathComponent) 是否为有效 JSON 对象。")
             }
@@ -345,20 +364,14 @@ enum ClientHookInstaller {
             if hooks[event] != nil && !(hooks[event] is [Any]) {
                 throw AIChatError.storage("请检查 hooks.\(event) 字段格式。")
             }
-            if install {
-                if !groups.contains(where: { matchesEntry($0, target: target) }) {
-                    groups.append(entry)
-                    hooks[event] = groups
-                    changed = true
-                }
-            } else {
-                let filtered = groups.filter { !matchesEntry($0, target: target) }
-                if filtered.count != groups.count {
-                    if filtered.isEmpty { hooks.removeValue(forKey: event) }
-                    else { hooks[event] = filtered }
-                    changed = true
-                }
-            }
+            let commands = groups.compactMap { managedCommand($0, target: target) }
+            if commands == (install ? [target.command] : []) { continue }
+            let position = groups.firstIndex { managedCommand($0, target: target) != nil } ?? groups.count
+            groups.removeAll { managedCommand($0, target: target) != nil }
+            if install { groups.insert(entry, at: position) }
+            if groups.isEmpty { hooks.removeValue(forKey: event) }
+            else { hooks[event] = groups }
+            changed = true
         }
 
         if changed {
@@ -375,8 +388,10 @@ enum ClientHookInstaller {
             try data.write(to: temp, options: .atomic)
             defer { if fm.fileExists(atPath: temp.path) { try? fm.removeItem(at: temp) } }
             try SecureLocalFile.rejectSymlink(target.configURL)
+            let latest = fm.fileExists(atPath: target.configURL.path) ? try Data(contentsOf: target.configURL) : nil
+            guard original == latest else { throw AIChatError.storage("配置刚刚发生了变化，请重试。") }
             if !install && doc.isEmpty && target.configURL.lastPathComponent == "hooks.json" {
-                try? fm.removeItem(at: target.configURL)
+                try fm.removeItem(at: target.configURL)
             } else {
                 _ = try fm.replaceItemAt(target.configURL, withItemAt: temp)
             }

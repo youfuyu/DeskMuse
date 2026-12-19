@@ -47,7 +47,9 @@ public struct HookSignal: Codable, Sendable, Equatable {
             normalizedClient = nil
         }
         let hashedSession = token(session)
-        if phase == .sessionEnd {
+        // Only the receiving process can correlate separate helper invocations.
+        // A missing turn on a non-Codex client denotes a session-scoped run.
+        if phase == .sessionEnd || (normalizedClient != nil && turn == nil) {
             return Self(client:normalizedClient,phase:phase,session:hashedSession,turn:nil)
         }
         guard let turn, !turn.isEmpty, turn.utf8.count <= 512 else { return nil }
@@ -96,8 +98,7 @@ public struct HookSignal: Codable, Sendable, Equatable {
         }
 
         let resolvedClient = explicitClient ?? hook.client
-        let turn = hook.turn_id ?? (resolvedClient != nil && resolvedClient != "codex" ? "default" : nil)
-        return make(client:resolvedClient,phase:phase,session:rawSession,turn:turn)
+        return make(client:resolvedClient,phase:phase,session:rawSession,turn:hook.turn_id)
     }
 
     private static func token(_ value:String) -> String {
@@ -108,7 +109,8 @@ public struct HookSignal: Codable, Sendable, Equatable {
         func matches(_ value:String) -> Bool {
             value.utf8.count == 32 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
         }
-        let clientOK = client.map(Self.validClientID) ?? true
-        return clientOK && matches(session) && (phase == .sessionEnd ? turn == nil : turn.map(matches) == true)
+        guard Self.validClientID(effectiveClient), matches(session) else { return false }
+        if phase == .sessionEnd { return turn == nil }
+        return turn.map(matches) ?? (effectiveClient != "codex")
     }
 }

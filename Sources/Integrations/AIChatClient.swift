@@ -10,6 +10,7 @@ enum AIChatError: LocalizedError, Equatable {
     case httpStatus(Int, String)
     case network(String)
     case emptyResponse
+    case invalidResponse(String)
     case storage(String)
 
     var errorDescription: String? {
@@ -29,6 +30,8 @@ enum AIChatError: LocalizedError, Equatable {
             return detail.isEmpty ? "接口返回错误（HTTP \(code)）。" : "接口返回错误（HTTP \(code)）：\(detail)"
         case .network(let detail):
             return "网络请求失败：\(detail)"
+        case .invalidResponse(let message):
+            return message
         case .emptyResponse:
             return "模型未返回有效内容。"
         case .storage(let detail):
@@ -113,6 +116,7 @@ struct AIChunk: Equatable, Sendable {
 enum AIStreamLine: Equatable, Sendable {
     case chunk(AIChunk)
     case done
+    case failure(String)
     case ignore
 }
 
@@ -197,6 +201,11 @@ protocol AIProviderAdapter: Sendable {
     func extractErrorMessage(from data: Data) -> String
 }
 
+private struct StreamError: Decodable {
+    let message: String?
+    var description: String { message ?? "服务商返回流式错误。" }
+}
+
 struct OpenAICompatibleAdapter: AIProviderAdapter {
     private struct RequestBody: Encodable {
         let model: String
@@ -219,6 +228,8 @@ struct OpenAICompatibleAdapter: AIProviderAdapter {
             let message: Message?
         }
         let choices: [Choice]?
+        let type: String?
+        let error: StreamError?
     }
 
     func makeRequest(
@@ -254,13 +265,26 @@ struct OpenAICompatibleAdapter: AIProviderAdapter {
         guard line.hasPrefix("data:") else { return .ignore }
         let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
         if payload == "[DONE]" { return .done }
-        guard !payload.isEmpty, let chunk = parseNonStreamBody(Data(payload.utf8)) else { return .ignore }
-        return chunk.isEmpty ? .ignore : .chunk(chunk)
+        guard !payload.isEmpty else { return .ignore }
+        guard let decoded = try? JSONDecoder().decode(StreamPayload.self, from: Data(payload.utf8)) else {
+            return .failure("无法解析流式响应。")
+        }
+        if decoded.type == "error" || decoded.error != nil {
+            return .failure(decoded.error?.description ?? "服务商返回流式错误。")
+        }
+        guard let chunk = chunk(from: decoded), !chunk.isEmpty else { return .ignore }
+        return .chunk(chunk)
     }
 
     func parseNonStreamBody(_ data: Data) -> AIChunk? {
         guard let decoded = try? JSONDecoder().decode(StreamPayload.self, from: data),
-              let first = decoded.choices?.first else { return nil }
+              decoded.error == nil, decoded.type != "error",
+              let message = decoded.choices?.first?.message else { return nil }
+        return AIChunk(reasoning: message.reasoning_content ?? "", content: message.content ?? "")
+    }
+
+    private func chunk(from decoded: StreamPayload) -> AIChunk? {
+        guard let first = decoded.choices?.first else { return nil }
         let content = first.delta?.content ?? first.message?.content ?? ""
         let reasoning = first.delta?.reasoning_content ?? first.message?.reasoning_content ?? ""
         return AIChunk(reasoning: reasoning, content: content)
@@ -287,6 +311,7 @@ struct AnthropicAdapter: AIProviderAdapter {
             let thinking: String?
         }
         let type: String?
+        let error: StreamError?
         let delta: Delta?
     }
 
@@ -296,6 +321,8 @@ struct AnthropicAdapter: AIProviderAdapter {
             let text: String?
             let thinking: String?
         }
+        let type: String?
+        let error: StreamError?
         let content: [Block]?
     }
 
@@ -332,9 +359,12 @@ struct AnthropicAdapter: AIProviderAdapter {
         let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
         guard line.hasPrefix("data:") else { return .ignore }
         let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-        guard !payload.isEmpty,
-              let event = try? JSONDecoder().decode(StreamEvent.self, from: Data(payload.utf8)) else {
-            return .ignore
+        guard !payload.isEmpty else { return .ignore }
+        guard let event = try? JSONDecoder().decode(StreamEvent.self, from: Data(payload.utf8)) else {
+            return .failure("无法解析流式响应。")
+        }
+        if event.type == "error" || event.error != nil {
+            return .failure(event.error?.description ?? "服务商返回流式错误。")
         }
         switch event.type {
         case "message_stop":
@@ -351,7 +381,7 @@ struct AnthropicAdapter: AIProviderAdapter {
 
     func parseNonStreamBody(_ data: Data) -> AIChunk? {
         guard let decoded = try? JSONDecoder().decode(NonStreamResponse.self, from: data),
-              let blocks = decoded.content else { return nil }
+              decoded.type != "error", decoded.error == nil, let blocks = decoded.content else { return nil }
         let reasoning = blocks.compactMap(\.thinking).joined()
         let content = blocks.compactMap(\.text).joined()
         return AIChunk(reasoning: reasoning, content: content)
@@ -440,17 +470,32 @@ final class URLSessionAITransport: AITransport {
         }
 
         do {
+            var errorEvent = false
             for try await rawLine in bytes.lines {
                 try Task.checkCancellation()
+                if rawLine.hasPrefix("event:") {
+                    errorEvent = rawLine.dropFirst(6).trimmingCharacters(in: .whitespaces) == "error"
+                    continue
+                }
+                if errorEvent && rawLine.hasPrefix("data:") {
+                    let detail = adapter.extractErrorMessage(from: Data(rawLine.dropFirst(5).utf8))
+                    throw AIChatError.invalidResponse(detail.isEmpty ? "服务商返回流式错误。" : detail)
+                }
                 switch adapter.parseStreamLine(rawLine) {
                 case .chunk(let chunk):
                     await onChunk(chunk)
                 case .done:
                     return
+                case .failure(let detail):
+                    throw AIChatError.invalidResponse(detail)
                 case .ignore:
                     continue
                 }
             }
+            try Task.checkCancellation()
+            throw AIChatError.invalidResponse("回复在结束标记前中断，请重试。")
+        } catch let error as AIChatError {
+            throw error
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {
@@ -478,6 +523,11 @@ final class URLSessionAITransport: AITransport {
         }
         guard (200..<300).contains(http.statusCode) else {
             throw AIChatError.httpStatus(http.statusCode, adapter.extractErrorMessage(from: data))
+        }
+        guard http.mimeType != "text/html", let chunk = adapter.parseNonStreamBody(data),
+              !chunk.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+              !chunk.reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw AIChatError.invalidResponse("未收到当前协议的有效模型回复，请检查接口地址和服务商配置。")
         }
     }
 }
@@ -550,6 +600,7 @@ final class AIChatSession: ObservableObject {
     @Published var draft: String = ""
     @Published private(set) var isBusy = false
     @Published var statusError: String?
+    @Published private(set) var configLoadError: String?
     @Published var connectionState: ConnectionState = .idle
     @Published var expandedReasoningIDs: Set<UUID> = []
     @Published var copiedMessageID: UUID?
@@ -564,6 +615,7 @@ final class AIChatSession: ObservableObject {
     private var currentTask: Task<Void, Never>?
     private var currentRunID: String?
     private var currentAssistantID: UUID?
+    private var replacingAssistantID: UUID?
     private var bufferedReasoning = ""
     private var bufferedContent = ""
     private var flushScheduled = false
@@ -584,7 +636,13 @@ final class AIChatSession: ObservableObject {
         self.store = store
         self.taskSource = taskSource
         self.transport = transport
-        let loaded = store.load()
+        let loaded: AIChatConfig
+        do {
+            loaded = try store.load()
+        } catch {
+            loaded = AIChatConfig()
+            self.configLoadError = error.localizedDescription
+        }
         self.config = loaded
         self.lastConfigModified = store.configModificationDate()
         let restored = loaded.persistHistory ? store.loadThreads() : []
@@ -599,10 +657,7 @@ final class AIChatSession: ObservableObject {
             self.messages = []
         }
         self.taskSource.onStop = { [weak self] in
-            self?.currentTask?.cancel()
-            self?.currentTask = nil
-            self?.currentRunID = nil
-            self?.isBusy = false
+            if self?.isBusy == true { self?.stopGenerating() }
         }
     }
 
@@ -616,7 +671,14 @@ final class AIChatSession: ObservableObject {
     }
 
     func reloadConfig() {
-        let loaded = store.load()
+        let loaded: AIChatConfig
+        do {
+            loaded = try store.load()
+            configLoadError = nil
+        } catch {
+            configLoadError = error.localizedDescription
+            return
+        }
         lastConfigModified = store.configModificationDate()
         if loaded != config {
             config = loaded
@@ -635,6 +697,7 @@ final class AIChatSession: ObservableObject {
         let sanitized = newConfig.sanitized()
         let wasPersisting = config.persistHistory
         try store.save(sanitized)
+        configLoadError = nil
         lastConfigModified = store.configModificationDate()
         config = sanitized
         statusError = nil
@@ -755,11 +818,11 @@ final class AIChatSession: ObservableObject {
         isBusy = false
         if let index = messages.indices.last, messages[index].isStreaming {
             messages[index].isStreaming = false
-            if messages[index].content.isEmpty && messages[index].reasoning.isEmpty {
+            if replacingAssistantID != nil || (messages[index].content.isEmpty && messages[index].reasoning.isEmpty) {
                 messages.remove(at: index)
             }
         }
-        syncActiveThreadFromMessages()
+        replacingAssistantID = nil
         persistHistoryIfEnabled()
     }
 
@@ -800,13 +863,18 @@ final class AIChatSession: ObservableObject {
 
     @discardableResult
     func send(_ explicitText: String? = nil) -> Task<Void, Never>? {
-        let raw = explicitText ?? draft
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (explicitText ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isBusy else { return nil }
+        let task = startRequest(userMessage: AIMessage(role: .user, content: text))
+        if task != nil && explicitText == nil { draft = "" }
+        return task
+    }
 
+    private func startRequest(userMessage: AIMessage, replacing previousID: UUID? = nil) -> Task<Void, Never>? {
+        // Keep the original pair visible and durable until its replacement succeeds.
         let built: (request: URLRequest, adapter: any AIProviderAdapter)
-        let userMessage = AIMessage(role: .user, content: text)
-        let historyForRequest = messages.filter { $0.error == nil && !$0.isStreaming } + [userMessage]
+        let historyForRequest = messages.dropLast(previousID == nil ? 0 : 2)
+            .filter { $0.error == nil && !$0.isStreaming } + [userMessage]
         do {
             built = try Self.buildRequest(
                 config: config,
@@ -819,12 +887,12 @@ final class AIChatSession: ObservableObject {
             return nil
         }
 
-        if explicitText == nil { draft = "" }
         statusError = nil
         isNearBottom = true
         let usedModel = config.activeProvider.trimmedModel
         let startedAt = ProcessInfo.processInfo.systemUptime
-        messages.append(userMessage)
+        replacingAssistantID = previousID
+        if previousID == nil { messages.append(userMessage) }
         let assistantID = UUID()
         messages.append(AIMessage(id: assistantID, role: .assistant, content: "", isStreaming: true, modelName: usedModel))
 
@@ -847,61 +915,49 @@ final class AIChatSession: ObservableObject {
                 }
                 guard self.currentRunID == runID else { return }
                 self.flushBufferedChunks()
-                self.currentTask = nil
-                self.currentRunID = nil
-                self.currentAssistantID = nil
-                self.isBusy = false
-                let elapsed = max(0.05, ProcessInfo.processInfo.systemUptime - startedAt)
-                if let index = self.messages.firstIndex(where: { $0.id == assistantID }) {
-                    self.messages[index].isStreaming = false
-                    self.messages[index].durationSeconds = elapsed
-                    let finalContent = self.messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if finalContent.isEmpty {
-                        self.messages[index].error = AIChatError.emptyResponse.localizedDescription
-                        self.statusError = AIChatError.emptyResponse.localizedDescription
-                        self.persistHistoryIfEnabled()
-                        self.taskSource.finish(run: runID, success: false)
-                    } else {
-                        self.persistHistoryIfEnabled()
-                        let snippet = self.config.showReplyBubble ? AIConversationFormatter.bubbleSnippet(from: finalContent) : nil
-                        let emotion = self.config.enableEmotionExpression
-                            ? AIEmotionAnalyzer.preferredPose(for: finalContent, available: self.availablePoses)
-                            : nil
-                        self.onReplyFinished?(ChatReplyOutcome(snippet: snippet, emotion: emotion))
-                        self.taskSource.finish(run: runID, success: true)
-                    }
-                } else {
-                    self.persistHistoryIfEnabled()
-                    self.taskSource.finish(run: runID, success: true)
+                guard let index = self.messages.firstIndex(where: { $0.id == assistantID }) else {
+                    throw CancellationError()
                 }
+                let content = self.messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !content.isEmpty else { throw AIChatError.emptyResponse }
+                self.messages[index].isStreaming = false
+                self.messages[index].durationSeconds = max(0.05, ProcessInfo.processInfo.systemUptime - startedAt)
+                if let previousID { self.messages.removeAll { $0.id == previousID } }
+                self.endRequest()
+                let snippet = self.config.showReplyBubble ? AIConversationFormatter.bubbleSnippet(from: content) : nil
+                let emotion = self.config.enableEmotionExpression
+                    ? AIEmotionAnalyzer.preferredPose(for: content, available: self.availablePoses)
+                    : nil
+                self.onReplyFinished?(ChatReplyOutcome(snippet: snippet, emotion: emotion))
+                self.taskSource.finish(run: runID, success: true)
             } catch is CancellationError {
                 guard self.currentRunID == runID else { return }
-                self.flushBufferedChunks()
-                self.currentTask = nil
-                self.currentRunID = nil
-                self.currentAssistantID = nil
-                self.isBusy = false
-                self.persistHistoryIfEnabled()
-                self.taskSource.cancel(run: runID)
+                self.stopGenerating()
             } catch {
                 guard self.currentRunID == runID else { return }
                 self.flushBufferedChunks()
-                self.currentTask = nil
-                self.currentRunID = nil
-                self.currentAssistantID = nil
-                self.isBusy = false
-                let description = error.localizedDescription
-                self.statusError = description
-                if let index = self.messages.firstIndex(where: { $0.id == assistantID }) {
+                self.statusError = error.localizedDescription
+                if previousID != nil {
+                    self.messages.removeAll { $0.id == assistantID }
+                } else if let index = self.messages.firstIndex(where: { $0.id == assistantID }) {
                     self.messages[index].isStreaming = false
-                    self.messages[index].error = description
+                    self.messages[index].error = error.localizedDescription
                 }
-                self.persistHistoryIfEnabled()
+                self.endRequest()
                 self.taskSource.finish(run: runID, success: false)
             }
         }
         currentTask = task
         return task
+    }
+
+    private func endRequest() {
+        currentTask = nil
+        currentRunID = nil
+        currentAssistantID = nil
+        replacingAssistantID = nil
+        isBusy = false
+        persistHistoryIfEnabled()
     }
 
     private func applyChunk(_ chunk: AIChunk, assistantID: UUID, runID: String) {
@@ -956,25 +1012,19 @@ final class AIChatSession: ObservableObject {
 
     @discardableResult
     func retry(messageID: UUID? = nil) -> Task<Void, Never>? {
-        guard !isBusy else { return nil }
-        if let messageID, !canRetry(messageID: messageID) { return nil }
-        if let last = messages.last, last.role == .assistant, last.error != nil {
-            messages.removeLast()
-        }
-        guard let lastUser = messages.last, lastUser.role == .user else { return nil }
-        let prompt = lastUser.content
-        messages.removeLast()
-        return send(prompt)
+        guard let id = messageID ?? messages.last?.id, canRetry(messageID: id) else { return nil }
+        return replaceAnswer(id)
     }
 
     @discardableResult
     func regenerate(messageID: UUID) -> Task<Void, Never>? {
         guard canRegenerate(messageID: messageID) else { return nil }
-        messages.removeLast()
-        guard let lastUser = messages.last, lastUser.role == .user else { return nil }
-        let prompt = lastUser.content
-        messages.removeLast()
-        return send(prompt)
+        return replaceAnswer(messageID)
+    }
+
+    private func replaceAnswer(_ id: UUID) -> Task<Void, Never>? {
+        guard let user = messages.dropLast().last, user.role == .user else { return nil }
+        return startRequest(userMessage: user, replacing: id)
     }
 
     func testConnection(for candidate: AIProviderProfile) async {

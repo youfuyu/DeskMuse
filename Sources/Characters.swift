@@ -101,6 +101,7 @@ struct PosePackage {
 }
 
 struct Catalog {
+    static let maxPoseCount = 128
     struct Style: Codable { let name, line:String; let offset: CGFloat }
     let root:URL
     let info:CharacterInfo
@@ -140,7 +141,7 @@ struct Catalog {
 
     private mutating func loadFolders(_ directory:URL,override:Bool) throws {
         let folders = try PackFiles.folders(directory)
-        guard folders.count <= 128 else { throw PackError("表情目录超过 128 个。") }
+        guard folders.count <= Self.maxPoseCount else { throw PackError("表情目录超过 \(Self.maxPoseCount) 个。") }
         for folder in folders {
             let id = folder.lastPathComponent
             guard let pose = Pose(rawValue:id) else { throw PackError("表情目录名无效：\(id)") }

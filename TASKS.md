@@ -21,7 +21,7 @@
 | 用途 | 位置 | 生效方式 |
 | --- | --- | --- |
 | 仅自己使用 | `~/Library/Application Support/DeskMuse/Tasks/review/task.json` | 设置 → 客户端钩子 → 本地任务演示 → 打开任务目录…，添加文件后点“重新载入任务” |
-| 随应用发布 | `Tasks/review/task.json` | 通过 `scripts/test` 构建安装 |
+| 随应用发布 | `Tasks/review/task.json` | 通过 `scripts/test` 验证，随下一次安装更新 |
 | 仅为某角色修改 | `Characters/<角色ID>/character.json` 的 `tasks.review` | 角色包的原有机制，保留该条目的 name，按需填写表情字段 |
 
 用户目录里同 ID 的定义可替换内置定义。删除自定义目录后重新载入即可恢复。重载前会校验全部本地任务，遇到错误时当前配置保持不变。启动时如果自定义任务加载失败，会提示错误并保留内置任务。新增任务请另建目录，避免在 Tasks 下放置无关文件。
@@ -80,3 +80,5 @@ import DeskMuseTasks
 - [离线样例](Examples/tasks.jsonl) 每行一个 JSON 对象，额外写出 `source` 用于模拟多个适配器。回放命令会打印各步是否接受、活动数量、前台实例和表情。它不会操控已启动的应用，不模拟反馈超时、用户点击或个人设置。
 
 当前内置三个任务来源：[LocalTaskSource](Sources/Integrations/LocalTaskSource.swift)（设置页内的本地演示）、[ClientHookSource](Sources/Integrations/ClientHookSource.swift)（通过本机用户级 Mach IPC 接收 `DeskMuseHook` 转发的多客户端脱敏阶段事件，支持 Codex CLI、Antigravity、Claude Code、Cursor 及自定义客户端，并按角色独立配置启用状态与任务映射）以及 [AIChatTaskSource](Sources/Integrations/AIChatClient.swift)（在用户主动发送 AI 对话时驱动 `chat` 任务的思考、输出、完成与出错状态，不绑定具体大模型服务商）。无后台公网监听端口，也不读取其他应用私有数据。
+
+对于没有提供 `turn_id` 的非 Codex 客户端，DeskMuse 在收到思考或工作事件时为当前客户端和会话分配一次运行 ID，直到收到结束事件或超时。下一轮会分配新 ID。仅有会话 ID 时，无法区分同一会话中重叠运行的不同轮次。能提供 `turn_id` 的客户端请为每轮指定唯一值，并在该轮的所有阶段沿用。Codex 仍要求显式轮次 ID，`SessionEnd` 除外。

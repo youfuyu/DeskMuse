@@ -86,7 +86,7 @@ private struct MockAITransport: AITransport {
     try Data(legacyJSON.utf8).write(to: store.legacyConfigURL)
 
     // Loading without ai.json migrates legacy deepseek.json into 0600 ai.json seamlessly.
-    let migrated = store.load()
+    let migrated = try store.load()
     #expect(migrated.activeProvider.id == "deepseek")
     #expect(migrated.activeProvider.apiKey == "sk-legacy-migrated-key")
     #expect(migrated.activeProvider.model == "deepseek-reasoner")
@@ -104,7 +104,7 @@ private struct MockAITransport: AITransport {
     multi.characterPrompts["chatgpt"] = "专属人设"
     try store.save(multi)
 
-    let reloaded = store.load()
+    let reloaded = try store.load()
     #expect(reloaded.providers.count == 2)
     #expect(reloaded.activeProvider.id == "anthropic")
     #expect(reloaded.effectiveSystemPrompt(for: "chatgpt") == "专属人设")
@@ -161,6 +161,8 @@ private struct MockAITransport: AITransport {
             == .chunk(AIChunk(reasoning: "", content: "答复内容"))
     )
     #expect(anthropic.parseStreamLine(#"data: {"type":"message_stop"}"#) == .done)
+    #expect(anthropic.parseStreamLine(#"data: {"type":"error","error":{"message":"busy"}}"#) == .failure("busy"))
+    #expect(openAI.parseStreamLine(#"data: {"error":{"message":"busy"}}"#) == .failure("busy"))
 
     let nonStream = Data(#"{"content":[{"type":"thinking","thinking":"步骤"},{"type":"text","text":"结论"}]}"#.utf8)
     #expect(anthropic.parseNonStreamBody(nonStream) == AIChunk(reasoning: "步骤", content: "结论"))
@@ -389,4 +391,140 @@ private struct MockAITransport: AITransport {
 
     session.deleteThread(firstThreadID)
     #expect(session.threads.count == 1 && session.activeThreadID == secondThreadID)
+}
+
+@MainActor @Test func unreadableAIConfigNeverFallsBackToLegacyOrOverwritesCurrent() throws {
+    let fm = FileManager.default
+    let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: home) }
+    let store = AIConfigStore(home: home)
+    let good = AIChatConfig(providers: [AIProviderTemplate.ollama.makeProfile()])
+    try store.save(good)
+    let session = AIChatSession(store: store, taskSource: AIChatTaskSource())
+    try Data(#"{"model":"old"}"#.utf8).write(to: store.legacyConfigURL)
+    let broken = Data(#"{"providers":[{"name":"keep-me"}"#.utf8)
+    try broken.write(to: store.url)
+    session.reloadConfig()
+    #expect(session.config == good && session.configLoadError != nil)
+    #expect(throws: AIChatError.self) { _ = try store.load() }
+    #expect(throws: AIChatError.self) { try store.save(good) }
+    #expect(throws: AIChatError.self) { try SecureLocalFile.writeAtomic0600(Data(), to: store.url, replace: false) }
+    #expect(try Data(contentsOf: store.url) == broken)
+    try JSONEncoder().encode(good).write(to: store.url)
+    session.reloadConfig()
+    #expect(session.configLoadError == nil)
+}
+
+@MainActor @Test func failedReplacementsPreserveOriginalPairAndHistory() async throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let store = AIConfigStore(home: home)
+    let good = AIProviderTemplate.ollama.makeProfile()
+    let missing = AIProviderTemplate.openai.makeProfile()
+    try store.save(AIChatConfig(providers: [good, missing], persistHistory: true))
+    for retry in [false, true] {
+        let pair = [AIMessage(role: .user, content: "question"),
+                    AIMessage(role: .assistant, content: "old", error: retry ? "old error" : nil)]
+        let answer = pair[1].id
+        try store.saveThreads([AIConversationThread(messages: pair)])
+        for transport in [MockAITransport(chunks: [AIChunk(content: "partial")], error: AIChatError.network("failed")),
+                          MockAITransport(), MockAITransport(error: CancellationError())] {
+            let session = AIChatSession(store: store, taskSource: AIChatTaskSource(), transport: transport)
+            func replace() -> Task<Void, Never>? {
+                retry ? session.retry(messageID: answer) : session.regenerate(messageID: answer)
+            }
+            session.selectProvider(missing.id)
+            #expect(replace() == nil)
+            #expect(session.messages == pair)
+            session.selectProvider(good.id)
+            let task = try #require(replace())
+            await task.value
+            #expect(session.messages == pair && !session.isBusy)
+            session.newThread()
+            #expect(store.loadThreads().first?.messages == pair)
+        }
+        let session = AIChatSession(store: store, taskSource: AIChatTaskSource(),
+                                    transport: MockAITransport(chunks: [AIChunk(content: "new")]))
+        let task = try #require(retry ? session.retry(messageID: answer) : session.regenerate(messageID: answer))
+        await task.value
+        #expect(session.messages.map(\.content) == ["question", "new"])
+        #expect(session.messages.first?.id == pair.first?.id)
+    }
+}
+
+// Stub both bytes(for:) and data(for:) without connecting to a provider.
+private final class ReplyFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        let body: String
+        let stream = request.value(forHTTPHeaderField: "Accept") == "text/event-stream"
+        switch url.host {
+        case "html.invalid": body = "<html>login</html>"
+        case "empty.invalid": body = #"{"choices":[]}"#
+        case "delta.invalid": body = #"{"choices":[{"delta":{"content":"not a full reply"}}]}"#
+        case "wrong.invalid": body = #"{"content":[{"type":"text","text":"pong"}]}"#
+        case "valid-claude.invalid": body = #"{"type":"message","content":[{"type":"text","text":"pong"}]}"#
+        case "valid.invalid": body = #"{"choices":[{"message":{"content":"pong"}}]}"#
+        case "anthropic.invalid":
+            body = """
+            data: {"type":"content_block_delta","delta":{"text":"partial"}}
+
+            event: error
+            data: {"type":"error","error":{"message":"failure"}}
+
+            """
+        default:
+            let end = url.host == "eof.invalid" ? "" :
+                (url.host == "done.invalid" ? "[DONE]" : #"{"error":{"message":"failure"}}"#)
+            body = "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\ndata: \(end)\n\n"
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
+            "Content-Type": stream ? "text/event-stream" : "application/json"
+        ])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+@MainActor @Test func providerChecksAndStreamErrorsUsePayloadAndCompletionMarker() async throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [ReplyFixture.self]
+    let transport = URLSessionAITransport(session: URLSession(configuration: configuration))
+    let source = AIChatTaskSource()
+    let center = TaskCenter()
+    center.connect(source)
+    var result: TaskUpdate.Result?
+    center.onChange = { result = $0.result }
+    let session = AIChatSession(store: AIConfigStore(home: home), taskSource: source, transport: transport)
+    for host in ["html", "empty", "delta", "wrong", "valid", "valid-claude"] {
+        var provider = (host == "valid-claude" ? AIProviderTemplate.anthropic : .ollama).makeProfile()
+        provider.apiKey = "fixture"
+        provider.baseURL = "https://\(host).invalid"
+        await session.testConnection(for: provider)
+        switch session.connectionState {
+        case .success: #expect(host.hasPrefix("valid"))
+        case .failure: #expect(!host.hasPrefix("valid"))
+        default: Issue.record("测试请求没有结束")
+        }
+    }
+    for host in ["anthropic", "openai", "eof", "done"] {
+        var provider = (host == "anthropic" ? AIProviderTemplate.anthropic : .openai).makeProfile()
+        provider.apiKey = "fixture"
+        provider.baseURL = "https://\(host).invalid"
+        try session.saveConfig(AIChatConfig(providers: [provider]))
+        var replied = false
+        session.onReplyFinished = { _ in replied = true }
+        let task = try #require(session.send("test"))
+        await task.value
+        #expect(session.messages.last?.content == "partial")
+        #expect(replied == (host == "done"))
+        #expect(result == (host == "done" ? .success("chat") : .failure("chat")))
+        #expect((session.messages.last?.error == nil) == (host == "done"))
+    }
 }

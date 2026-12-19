@@ -163,7 +163,19 @@ import DeskMuseTasks
             finish(key,sessions[key]?.failedAt == nil ? .cancel : .failure)
             return
         }
-        guard let id = event.turn, !closed.contains("\(client):\(id)") else { return }
+        let id: String
+        if let explicit = event.turn {
+            guard !closed.contains("\(client):\(explicit)") else { return }
+            id = explicit
+        } else if let active = sessions[key] {
+            // Explicit turn tokens are 32 hex digits. Never let an unkeyed
+            // terminal event close a run that has its own token.
+            guard active.id.hasPrefix("local-") else { return }
+            id = active.id
+        } else {
+            guard event.phase == .thinking || event.phase == .working else { return }
+            id = "local-" + UUID().uuidString
+        }
         switch event.phase {
         case .thinking, .working:
             let phase:TaskRun.Phase = event.phase == .working ? .working : .thinking

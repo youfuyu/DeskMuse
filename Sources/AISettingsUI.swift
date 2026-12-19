@@ -419,7 +419,7 @@ struct AISettingsPanel: View {
     }
 
     private var statusBanner: (text: String, isError: Bool)? {
-        if let saveError = state.saveError {
+        if let saveError = state.saveError ?? session.configLoadError {
             return (saveError, true)
         }
         if let saveFeedback = state.saveFeedback {

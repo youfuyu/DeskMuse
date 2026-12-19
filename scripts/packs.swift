@@ -86,7 +86,12 @@ import UniformTypeIdentifiers
             let art = URL(fileURLWithPath:args.last!)
             _ = try PackFiles.png(art)
             let dir = root.appendingPathComponent(role)
-            if !character { _ = try Catalog(dir) }
+            if !character {
+                let pack = try Catalog(dir)
+                guard pack.poses.count < Catalog.maxPoseCount else {
+                    throw PackError("每个角色最多 \(Catalog.maxPoseCount) 个表情。")
+                }
+            }
             let target = character ? dir : dir.appendingPathComponent("Poses/"+pose)
             guard !fm.fileExists(atPath:target.path) else { throw PackError("已存在：\(target.path)") }
             let temp = root.appendingPathComponent("."+UUID().uuidString)

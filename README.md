@@ -1,4 +1,4 @@
-# DeskMuse 1.2.1
+# DeskMuse 1.2.2
 
 从 GitHub Releases 下载 `.dmg` 并将 `DeskMuse.app` 拖入 `/Applications` 后双击打开。本地构建面向 Apple Silicon、macOS 14 及以上，使用 ad hoc 签名。已在 macOS 27.3 arm64 上运行。可移动整个应用包，资源已内置。应用不显示 Dock 图标。
 
@@ -18,8 +18,10 @@
 - **多服务商与协议适配**：内置 `OpenAI 兼容`（`/chat/completions`）与 `Anthropic Messages`（`/v1/messages`）两套流式协议适配器，可同时保存并一键切换多套服务商配置（内置 DeepSeek、OpenAI、Claude、Gemini、Ollama 本地模型及任意自定义接口模板；本地模型支持关闭 API Key 必填）。新增其他协议只需实现 `AIProviderAdapter`。
 - 支持多会话新建/切换/删除、单条回复重新生成、回复模型与耗时角标、推理模型的折叠「思考过程」（`reasoning_content` / `thinking_delta`，后续轮次不回传推理文本）、50ms 流式合批节流、Markdown 与代码块卡片（一键复制代码）、上下文轮次裁剪（10 / 20 / 40 轮或不限）、按当前角色配置专属人设提示词以及连接测试。
 - 提问时桌宠进入「思考」，开始输出正文后切到「认真工作（打字）」，回复完成时默认仅联动情绪表情（「开心 / 灵感来了 / 害羞 / 自信 / 思考」等）不在桌宠旁弹冗长文字气泡（也可按需在设置中开启短句摘录）。
-- 配置以 `0600` 权限保存在 `~/Library/Application Support/DeskMuse/ai.json`（仅当前用户可读，拒绝符号链接，不写入项目源码；若存在旧版 `deepseek.json` 会自动迁移）。对话历史默认仅保存在本次运行内存中，也支持按需开启本地 `0600` 持久化（`ai-history.json`）并可随时一键清除。
+- 配置以 `0600` 权限保存在 `~/Library/Application Support/DeskMuse/ai.json`（仅当前用户可读，拒绝符号链接，不写入项目源码；仅在 `ai.json` 缺失时自动迁移旧版 `deepseek.json`，读取失败会保留原文件并提示检查）。对话历史默认仅保存在本次运行内存中，也支持按需开启本地 `0600` 持久化（`ai-history.json`）并可随时一键清除。
 - **多客户端钩子联动（按角色独立配置）**：内置 `HookBridge` 与 `Contents/Helpers/DeskMuseHook`（保留 `DeskMuseCodex` 软链兼容），通过每用户本机 Mach IPC（`CFMessagePort`）接收脱敏阶段信号（仅 SHA-256 哈希后的 session/turn 标识与状态，不传递 prompt、路径或输出）。内置 **Codex CLI、Antigravity、Claude Code、Cursor** 及任意自定义客户端支持；每个角色都可在「设置 → 客户端钩子」中独立勾选要联动的客户端和映射的任务类型，查看最近事件时间、展开完整配置示例、一键写入 Codex / Claude Code 钩子配置或点击测试效果。命令行也可使用 `scripts/hooks install|check|remove codex|claude-code` 与 `scripts/hooks status`，钩子绑定配置保存至 `~/Library/Application Support/DeskMuse/hooks.json`（`0600` 权限）。
+
+- 如果从 `~/Applications` 迁到了 `/Applications`，可运行 `scripts/hooks check codex` 或 `scripts/hooks check claude-code` 检查。提示“需重新安装”时，在设置里点一次“一键写入”，或使用对应的 `scripts/hooks install` 命令。安装会合并 DeskMuse 生成的重复项、更新旧路径并保留其他钩子。Codex 如提示审核，请在客户端确认新命令。
 
 ## 使用
 
@@ -62,6 +64,8 @@ scripts/test
 ```
 
 `scripts/test` 完成 Swift 测试、Release 构建、角色包严格校验、命令行工具测试、签名验证和窗口自检后自动清理临时构建目录，**默认不安装应用副本**。如需本地开发时直接覆盖安装到 `/Applications/DeskMuse.app` 并启动（同时清理任何重复的 `~/Applications/DeskMuse.app` 副本），可显式运行 `scripts/run`（或 `scripts/build --install`）。
+
+清理和构建脚本需要 Python 3。构建期间，清理脚本会跳过仓库产物及仍持锁的临时目录。清理仅回收带本项目锁文件的临时目录，保留未标记的旧目录。
 
 仓库自带 [scripts/clean](scripts/clean) 与 [.githooks/post-commit](.githooks/post-commit)：新克隆仓库后执行一次 `git config core.hooksPath .githooks`，即可在每次 `git commit` 后自动清理 `.build/` 编译缓存（保留 `.build/pack-backups/`）、`dist/` 安装包、临时构建目录、重复副本及 Launch Services 残留记录，配合应用内置的单实例互斥与 DMG 挂载卷提醒，保证本机只在 `/Applications/DeskMuse.app` 保留并打开唯一一份程序。详见可复用工程方案 [PACKAGING.md](PACKAGING.md)。
 
