@@ -1,0 +1,110 @@
+#!/bin/zsh
+# Clean local build artifacts while preserving user pose backups (.build/pack-backups/)
+# and ensuring only /Applications/DeskMuse.app remains installed.
+set -euo pipefail
+setopt nullglob dotglob
+
+root="${0:A:h:h}"
+cd "$root"
+
+quiet=0
+clean_all=0
+for arg in "$@"; do
+    case "$arg" in
+        --quiet|-q) quiet=1 ;;
+        --all) clean_all=1 ;;
+        -h|--help)
+            echo "用法: scripts/clean [--quiet] [--all]"
+            exit 0
+            ;;
+        *)
+            echo "未知参数: $arg" >&2
+            exit 2
+            ;;
+    esac
+done
+
+cleaned=()
+
+# 1) Remove local SwiftPM build cache under .build/, preserving .build/pack-backups/
+if [ -d ".build" ]; then
+    for entry in .build/*; do
+        name="${entry:t}"
+        [[ "$name" == "pack-backups" ]] && continue
+        rm -rf "$entry"
+        cleaned+=("$entry")
+    done
+    # Remove .build/ if completely empty
+    remaining=(.build/*)
+    if (( ${#remaining[@]} == 0 )); then
+        rmdir .build 2>/dev/null || true
+    fi
+fi
+
+# 2) Remove stray .app bundles in repo root and dist/ build outputs
+for app in "$root"/*.app; do
+    rm -rf "$app"
+    cleaned+=("${app:t}")
+done
+
+if [ -d "dist" ]; then
+    for item in dist/*.app dist/release-* dist/*.dmg dist/*.zip dist/SHA256SUMS.txt; do
+        rm -rf "$item"
+        cleaned+=("$item")
+    done
+    if (( clean_all )); then
+        for gif in dist/*.gif; do
+            rm -rf "$gif"
+            cleaned+=("$gif")
+        done
+    fi
+    remaining=(dist/*)
+    if (( ${#remaining[@]} == 0 )); then
+        rmdir dist 2>/dev/null || true
+    fi
+fi
+
+# 3) Remove Python bytecode under scripts/
+if [ -d "scripts/__pycache__" ]; then
+    rm -rf scripts/__pycache__
+    cleaned+=("scripts/__pycache__")
+fi
+
+# 4) Remove leftover temporary build/release scratch directories
+tmp_base="${TMPDIR:-/tmp}"
+tmp_base="${tmp_base%/}"
+for dir in "$tmp_base"/DeskMuse-build-* "$tmp_base"/DeskMuse-release-*; do
+    [ -d "$dir" ] || continue
+    if (( quiet && !clean_all )); then
+        # Skip directories touched in the last 60 seconds in case a parallel build is active
+        if [ -n "$(find "$dir" -maxdepth 0 -mmin -1 2>/dev/null)" ]; then
+            continue
+        fi
+    fi
+    rm -rf "$dir"
+    cleaned+=("$dir")
+done
+
+# 5) Ensure no duplicate copy lingers in ~/Applications when /Applications/DeskMuse.app exists
+sys_app="/Applications/DeskMuse.app"
+user_app="$HOME/Applications/DeskMuse.app"
+if [ -d "$sys_app" ] && [ -d "$user_app" ] && [ ! -L "$user_app" ]; then
+    bid="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$user_app/Contents/Info.plist" 2>/dev/null || true)"
+    if [[ "$bid" == "io.github.youfuyu.DeskMuse" || "$bid" == "local.deskmuse.DeskMuse" ]]; then
+        rm -rf "$user_app"
+        cleaned+=("$user_app")
+    fi
+fi
+
+if (( ${#cleaned[@]} > 0 )); then
+    if (( quiet )); then
+        echo "DeskMuse post-commit: 已自动清理 ${#cleaned[@]} 项本地构建产物"
+    else
+        echo "已清理以下构建产物："
+        for item in "${cleaned[@]}"; do
+            echo "  - $item"
+        done
+    fi
+elif (( !quiet )); then
+    echo "工作区已干净，无多余本地构建产物。"
+fi

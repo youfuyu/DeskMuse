@@ -1,0 +1,6 @@
+#!/bin/zsh
+set -eu
+root="$(git rev-parse --show-toplevel)"
+if [ -x "$root/scripts/clean" ]; then
+    "$root/scripts/clean" --quiet
+fi

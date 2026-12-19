@@ -71,7 +71,7 @@ func deliver() throws {
     if shouldInstall {
         try run(["swift", "scripts/install.swift", app.path])
     } else {
-        print("PASS: verified DeskMuse.app (not installed; use scripts/release for DMG or pass --install)")
+        print("PASS: verified DeskMuse.app (temp build cleaned; not installed — use GitHub Releases DMG or pass --install to update /Applications/DeskMuse.app)")
     }
 }
 

@@ -4,8 +4,9 @@ import AppKit
 private let fm = FileManager.default
 private let identifier = "io.github.youfuyu.DeskMuse"
 private let legacyIdentifiers: Set<String> = ["local.deskmuse.DeskMuse"]
-private let applications = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
+private let applications = URL(fileURLWithPath: "/Applications", isDirectory: true)
 private let target = applications.appendingPathComponent("DeskMuse.app")
+private let userLegacy = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/DeskMuse.app")
 private let legacy = URL(fileURLWithPath:fm.currentDirectoryPath).appendingPathComponent("dist/DeskMuse.app")
 
 struct InstallError: LocalizedError {
@@ -92,9 +93,10 @@ func install(_ source:URL) throws {
     try fm.copyItem(at:source,to:candidate)
     try execute("/usr/bin/codesign",["--verify","--strict",candidate.path])
     let old = running(target, includeLegacy:true)
+    let userOld = running(userLegacy, includeLegacy:true)
     let project = running(legacy, includeLegacy:true)
-    let restart = !old.isEmpty ? target : (!project.isEmpty ? legacy : nil)
-    try stop(old + project)
+    let restart = !old.isEmpty ? target : (!userOld.isEmpty ? userLegacy : (!project.isEmpty ? legacy : nil))
+    try stop(old + userOld + project)
     var published = false
     do {
         if replacing { try swap(candidate,target) }
@@ -103,7 +105,11 @@ func install(_ source:URL) throws {
         try execute("/usr/bin/codesign",["--verify","--strict",target.path])
         try execute("/usr/bin/open",["-n","-g",target.path])
         guard waitUntil({ running(target).contains(where:{ $0.isFinishedLaunching }) }) else {
-            throw InstallError("新版未能从用户应用程序目录启动。")
+            throw InstallError("新版未能从应用程序目录启动。")
+        }
+        // Keep only the single canonical copy in /Applications/DeskMuse.app.
+        if fm.fileExists(atPath:userLegacy.path), (try? checkIdentity(userLegacy, allowLegacy:true)) != nil {
+            try? fm.removeItem(at:userLegacy)
         }
         print("PASS: \(replacing ? "updated" : "installed") and launched \(target.path)")
     } catch {
