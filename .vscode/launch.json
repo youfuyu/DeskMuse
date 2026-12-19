@@ -1,0 +1,44 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:DeskMuse}",
+            "name": "Debug DeskMuse",
+            "target": "DeskMuse",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug DeskMuse"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:DeskMuse}",
+            "name": "Release DeskMuse",
+            "target": "DeskMuse",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release DeskMuse"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:DeskMuse}",
+            "name": "Debug DeskMuseCodex",
+            "target": "DeskMuseCodex",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug DeskMuseCodex"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:DeskMuse}",
+            "name": "Release DeskMuseCodex",
+            "target": "DeskMuseCodex",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release DeskMuseCodex"
+        }
+    ]
+}

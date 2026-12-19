@@ -1,0 +1,7 @@
+{"source":"demo-a","task":"work","run":"1","action":"start"}
+{"source":"demo-a","task":"work","run":"1","action":"thinking"}
+{"source":"demo-b","task":"research","run":"1","action":"start"}
+{"source":"demo-b","task":"research","run":"1","action":"success"}
+{"source":"demo-b","task":"research","run":"1","action":"failure"}
+{"source":"demo-a","task":"work","run":"1","action":"progress"}
+{"source":"demo-a","task":"work","run":"1","action":"success"}

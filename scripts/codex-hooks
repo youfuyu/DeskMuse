@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Install only DeskMuse's own untrusted hook entries. Review them in Codex /hooks."""
+import json
+import os
+from pathlib import Path
+import shlex
+import sys
+import tempfile
+
+home = Path(os.environ.get("CODEX_HOME") or Path.home()/".codex")
+path = home/"hooks.json"
+helper = Path.home()/"Applications/DeskMuse.app/Contents/Helpers/DeskMuseCodex"
+exe = shlex.quote(str(helper))
+command = f"if [ -x {exe} ]; then {exe} hook; fi"
+events = ("PreModelRequest", "PreToolUse", "PostModelRequest", "Stop", "Interrupt", "SessionEnd")
+entry = {"hooks":[{"type":"command","command":command,"timeout":2}]}
+
+def unique(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("hooks.json 中有重复键，请先检查配置。")
+    return dict(pairs)
+
+def run(mode):
+    if mode == "status":
+        os.execv(str(helper),[str(helper),"status"])
+    if mode not in ("install","remove","check"):
+        raise ValueError("用法 scripts/codex-hooks install | remove | check | status")
+    if path.is_symlink():
+        raise ValueError("hooks.json 是符号链接，未修改。")
+    before = path.read_bytes() if path.exists() else None
+    doc = json.loads(before,object_pairs_hook=unique) if before is not None else {}
+    if not isinstance(doc,dict) or not isinstance(doc.get("hooks",{}),dict):
+        raise ValueError("请检查 hooks.json 的 hooks 对象。")
+    hooks = doc.setdefault("hooks",{})
+    changed = False
+    if mode == "install" and not os.access(helper,os.X_OK):
+        raise ValueError("请先安装 DeskMuse 1.1.0 或更新版。")
+    for name in events:
+        groups = hooks.get(name,[])
+        if not isinstance(groups,list):
+            raise ValueError(f"请检查 hooks.{name}。")
+        if mode == "check":
+            print(name, "已配置" if entry in groups else "未配置")
+            continue
+        if mode == "install" and entry not in groups:
+            hooks[name] = groups + [entry]
+            changed = True
+        if mode == "remove" and entry in groups:
+            hooks[name] = [v for v in groups if v != entry]
+            if not hooks[name]:
+                del hooks[name]
+            changed = True
+    if changed:
+        home.mkdir(mode=0o700,parents=True,exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=home,delete=False) as f:
+            f.write((json.dumps(doc,ensure_ascii=False,indent=2)+"\n").encode())
+        temp = Path(f.name)
+        try:
+            if (path.read_bytes() if path.exists() else None) != before or path.is_symlink():
+                raise ValueError("配置刚刚发生了变化，请重试。")
+            if mode == "remove" and doc == {"hooks":{}}:
+                path.unlink()
+            else:
+                os.replace(temp,path)
+        finally:
+            if temp.exists():
+                temp.unlink()
+    print(path)
+    if mode == "install":
+        print("请在 Codex /hooks 中审核 DeskMuseCodex。脚本不会修改信任设置。")
+
+try:
+    run(sys.argv[1] if len(sys.argv)==2 else "")
+except (ValueError,OSError) as error:
+    sys.exit(str(error))

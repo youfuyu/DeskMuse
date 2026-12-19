@@ -1,0 +1,20 @@
+{
+  "delay" : [
+    4.2,
+    8.5
+  ],
+  "frames" : [
+    "blink-0",
+    "blink-1",
+    "blink-2",
+    "blink-0"
+  ],
+  "loops" : false,
+  "milliseconds" : [
+    40,
+    76,
+    38,
+    50
+  ],
+  "priority" : 1
+}

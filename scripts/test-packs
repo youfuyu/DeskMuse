@@ -1,0 +1,91 @@
+#!/bin/zsh
+# Run only inside the disposable delivery workspace; never edit project artwork.
+set -euo pipefail
+project="${0:A:h:h}"
+work="${DESKMUSE_WORK:?请从 scripts/test 运行}"
+tool="$work/pack-tool"
+art="$project/Tests/Fixtures/Q2/Assets/Animation"
+fixture="$(mktemp -d "$work/cli.XXXXXXXX")"
+cd "$fixture"
+export DESKMUSE_WORK="$fixture"
+
+expect_error() {
+    local needle="$1"
+    shift
+    if "$tool" "$@" > result.log 2>&1; then
+        echo "意外通过 $*" >&2
+        return 1
+    fi
+    grep -Fq "$needle" result.log || { cat result.log >&2; return 1; }
+}
+
+"$tool" new-character fixture "测试" "$art/idea/gesture-1.png" >/dev/null
+"$tool" add-pose fixture sketch "画图" "$art/idea/gesture-2.png" >/dev/null
+"$tool" add-task draft "草稿" --working sketch --success rest >/dev/null
+expect_error '已存在' add-task draft "重复"
+expect_error 'missing' add-task wrong "无效" --thinking missing
+test ! -e Tasks/wrong
+"$tool" list-tasks fixture | grep -q 'working=sketch'
+echo '{"source":"demo","run":"1","task":"draft","action":"start"}' >events.jsonl
+"$tool" replay fixture events.jsonl | grep -q 'pose=sketch'
+echo '{"action":"unknown"}' >>events.jsonl
+expect_error 'events.jsonl[2]' replay fixture events.jsonl
+cp -R Characters baseline
+pose=Characters/fixture/Poses/sketch
+"$tool" add-action fixture sketch blink --ms 75 "$art/idea/blink-0.png" "$art/idea/blink-1.png" >/dev/null
+"$tool" inspect fixture sketch > report.json
+[[ "$(plutil -extract durationMs.blink raw report.json)" == 150 ]]
+blink="$pose/Actions/blink"
+"$tool" check-action blink "$blink" >/dev/null
+"$tool" inspect fixture sketch blink > track.json
+[[ "$(plutil -extract durationMs raw track.json)" == 150 ]]
+cmp "$pose/pose.json" baseline/fixture/Poses/sketch/pose.json
+cp "$art/idea/gesture-0.png" "$pose/gesture-0.png"
+expect_error "gesture-0.png" check fixture --strict
+"$tool" add-action fixture sketch gesture >/dev/null
+"$tool" check --strict >/dev/null
+cp -R Characters validated
+expect_error '已存在' add-action fixture sketch blink
+expect_error 'clips.body' add-action fixture sketch body "$art/idea/gesture-2.png"
+expect_error 'PNG' add-action fixture sketch accent report.json
+diff -r validated Characters
+"$tool" diff fixture --against baseline > changes
+grep -q '^+ fixture/Poses/sketch/Actions/blink/action.json' changes
+grep -q '^+ fixture/Poses/sketch/Actions/blink/blink-1.png' changes
+"$tool" diff --against validated | grep -q 'changed=0'
+# A standalone directory is portable. Replacement leaves metadata, base and sibling tracks intact.
+cp -R "$blink" alternate
+plutil -replace priority -integer 4 alternate/action.json
+plutil -convert json alternate/action.json
+"$tool" replace-action fixture sketch blink alternate >/dev/null
+"$tool" diff --against validated > isolated
+grep -q '^~ fixture/Poses/sketch/Actions/blink/action.json' isolated
+grep -q '^changed=1 ' isolated
+diff -r "$pose/Actions/gesture" "validated/fixture/Poses/sketch/Actions/gesture"
+cmp "$pose/pose.json" "validated/fixture/Poses/sketch/pose.json"
+cmp "$pose/base.png" "validated/fixture/Poses/sketch/base.png"
+backup="$(find .build/pack-backups -path '*/Actions/blink/action.json' | head -1)"
+cmp "$backup" "validated/fixture/Poses/sketch/Actions/blink/action.json"
+"$tool" add-action fixture rest blink alternate >/dev/null
+diff -r "$blink" Characters/fixture/Poses/rest/Actions/blink
+cp -R Characters before-failures
+expect_error '不存在' replace-action fixture sketch accent alternate
+expect_error 'PNG' replace-action fixture sketch blink report.json
+echo broken >alternate/blink-0.png
+expect_error 'blink-0.png' replace-action fixture sketch blink alternate
+cp "$art/idea/gesture-0.png" "$blink/orphan.png"
+expect_error 'orphan.png' check --strict fixture sketch
+mv "$blink/orphan.png" orphan.png
+diff -r before-failures Characters
+# Replacing an incomplete track should also repair it.
+mv "$blink/blink-0.png" missing.png
+expect_error 'blink-0.png' check --strict fixture sketch
+"$tool" replace-action fixture sketch blink --ms 85 "$art/idea/blink-1.png" >/dev/null
+test ! -e "$blink/blink-1.png"
+"$tool" check --strict fixture >/dev/null
+"$tool" preview-all fixture >/dev/null
+test -s previews/fixture/sketch/gesture.gif
+test -s previews/fixture/sketch/blink.gif
+test -s previews/fixture/rest/base.png
+grep -q 'sketch/gesture.gif' previews/fixture/index.html
+echo "PASS: isolated CLI edits, backups, conflicts, strict checks, inspect, diff and preview-all"

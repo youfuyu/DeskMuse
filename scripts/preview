@@ -1,0 +1,10 @@
+#!/bin/zsh
+set -eu
+cd "${0:A:h:h}"
+mkdir -p dist .build
+swiftc TaskSystem/*.swift Sources/{Behavior,TaskProfiles,Motion,Expressions,Rendering,Travel,ActionPackage,PackValidation,Characters,CharacterStore}.swift scripts/preview.swift -o .build/motion-preview
+.build/motion-preview
+.build/motion-preview --body
+.build/motion-preview --gestures
+swiftc Sources/Travel.swift scripts/travel-preview.swift -o .build/travel-preview
+.build/travel-preview

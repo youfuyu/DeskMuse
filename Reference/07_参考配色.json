@@ -1,0 +1,12 @@
+{
+  "version": "1.1",
+  "note": "Sampled from V1.1 color swatches of 05, approximate reference colors",
+  "colors": {
+    "hair": "#C5CBB4",
+    "iris": "#9FB185",
+    "ribbon": "#4E6C51",
+    "fabric": "#F9EBE0",
+    "skin": "#FDDDD1",
+    "gold": "#D0B883"
+  }
+}

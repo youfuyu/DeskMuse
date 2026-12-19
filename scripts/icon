@@ -1,0 +1,11 @@
+#!/bin/zsh
+set -eu
+dir="${DESKMUSE_WORK:-.build}/DeskMuse.iconset"
+mkdir -p "$dir"
+for n in 16 32 128 256 512; do
+    sips -z $n $n Characters/chatgpt/Poses/rest/base.png --out "$dir/icon_${n}x${n}.png" >/dev/null
+    if (( n < 512 )); then
+        sips -z $((2*n)) $((2*n)) Characters/chatgpt/Poses/rest/base.png --out "$dir/icon_${n}x${n}@2x.png" >/dev/null
+    fi
+done
+iconutil -c icns "$dir" -o "$1/DeskMuse.icns"

@@ -1,0 +1,8 @@
+{
+  "json.schemas": [
+    { "fileMatch": ["/Tasks/*/task.json"], "url": "./Schemas/task.schema.json" },
+    { "fileMatch": ["/Characters/*/character.json"], "url": "./Schemas/character.schema.json" },
+    { "fileMatch": ["/Characters/*/Poses/*/Actions/*/action.json"], "url": "./Schemas/action.schema.json" },
+    { "fileMatch": ["/Characters/*/Poses/*/pose.json"], "url": "./Schemas/pose.schema.json" }
+  ]
+}

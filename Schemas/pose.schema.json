@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DeskMuse 表情",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 32
+    },
+    "line": {
+      "type": "string"
+    },
+    "offset": {
+      "type": "number",
+      "minimum": -128,
+      "maximum": 128
+    },
+    "clips": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "allOf": [
+            {
+              "$ref": "./action.schema.json"
+            },
+            {
+              "properties": {
+                "loops": {
+                  "const": true
+                },
+                "overlays": false
+              }
+            }
+          ]
+        },
+        "gesture": {
+          "allOf": [
+            {
+              "$ref": "./action.schema.json"
+            },
+            {
+              "properties": {
+                "loops": {
+                  "const": false
+                }
+              }
+            }
+          ]
+        },
+        "blink": {
+          "$ref": "#/$defs/layer"
+        },
+        "accent": {
+          "$ref": "#/$defs/layer"
+        }
+      },
+      "not": {
+        "required": [
+          "body",
+          "gesture"
+        ]
+      },
+      "description": "兼容旧版内联动作。新增动作请放在 Actions/<动作>/action.json。"
+    }
+  },
+  "$defs": {
+    "layer": {
+      "allOf": [
+        {
+          "$ref": "./action.schema.json"
+        },
+        {
+          "properties": {
+            "loops": {
+              "const": false
+            },
+            "overlays": false
+          }
+        }
+      ]
+    }
+  }
+}

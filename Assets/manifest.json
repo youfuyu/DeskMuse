@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "characterId": "chatgpt",
+  "characterDesignVersion": "1.1",
+  "assetVersion": "1.0",
+  "canvasPixels": [
+    512,
+    512
+  ],
+  "defaultState": "reading",
+  "anchorConvention": "Normalized canvas coordinates from bottom-left. Anchors are provisional; calibrate by pose before seamless switching.",
+  "states": {
+    "greet": {
+      "file": "Expressions/01_你好.png",
+      "kind": "static",
+      "anchor": [
+        0.5,
+        0.0
+      ]
+    },
+    "reading": {
+      "file": "Expressions/02_阅读.png",
+      "kind": "static",
+      "anchor": [
+        0.5,
+        0.0
+      ]
+    },
+    "tea": {
+      "file": "Expressions/03_喝茶.png",
+      "kind": "static",
+      "anchor": [
+        0.5,
+        0.0
+      ]
+    },
+    "thinking": {
+      "file": "Expressions/04_思考.png",
+      "kind": "static",
+      "anchor": [
+        0.5,
+        0.0
+      ]
+    },
+    "shy": {
+      "file": "Expressions/05_害羞.png",
+      "kind": "static",
+      "anchor": [
+        0.5,
+        0.0
+      ]
+    },
+    "happy": {
+      "file": "Expressions/06_开心.png",
+      "kind": "static",
+      "anchor": [
+        0.5,
+        0.0
+      ]
+    },
+    "idea": {
+      "file": "Expressions/07_灵感来了.png",
+      "kind": "static",
+      "anchor": [
+        0.5,
+        0.0
+      ]
+    },
+    "working": {
+      "file": "Expressions/08_认真工作.png",
+      "kind": "static",
+      "anchor": [
+        0.5,
+        0.0
+      ]
+    },
+    "confidence": {
+      "file": "Expressions/09_交给我.png",
+      "kind": "static",
+      "anchor": [
+        0.5,
+        0.0
+      ]
+    },
+    "confused": {
+      "file": "Expressions/10_疑惑.png",
+      "kind": "static",
+      "anchor": [
+        0.5,
+        0.0
+      ]
+    },
+    "annoyed": {
+      "file": "Expressions/11_生气.png",
+      "kind": "static",
+      "anchor": [
+        0.5,
+        0.0
+      ]
+    },
+    "sleeping": {
+      "file": "Expressions/12_困了.png",
+      "kind": "static",
+      "anchor": [
+        0.5,
+        0.0
+      ]
+    }
+  }
+}

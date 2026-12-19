@@ -1,0 +1,67 @@
+import Foundation
+
+struct DeliveryError: LocalizedError {
+    let detail: String
+    init(_ detail:String) { self.detail = detail }
+    var errorDescription: String? { detail }
+}
+
+func deliver() throws {
+    let test = CommandLine.arguments.dropFirst().elementsEqual(["--test"])
+    guard test || CommandLine.arguments.count == 1 else { throw DeliveryError("用法：scripts/build [--test]") }
+    let fm = FileManager.default
+    let work = fm.temporaryDirectory.appendingPathComponent("DeskMuse-build-" + UUID().uuidString)
+    try fm.createDirectory(at:work,withIntermediateDirectories:false)
+    defer {
+        do { try fm.removeItem(at:work) }
+        catch { fputs("未能清理临时目录 \(work.path)\n", stderr) }
+    }
+
+    @discardableResult
+    func run(_ arguments:[String],capture:Bool = false) throws -> String {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath:"/usr/bin/env")
+        child.arguments = arguments
+        var env = ProcessInfo.processInfo.environment
+        env["DESKMUSE_WORK"] = work.path
+        child.environment = env
+        let pipe = Pipe()
+        if capture { child.standardOutput = pipe }
+        try child.run()
+        let data = capture ? pipe.fileHandleForReading.readDataToEndOfFile() : Data()
+        child.waitUntilExit()
+        guard child.terminationStatus == 0 else {
+            throw DeliveryError("步骤失败：\(arguments.joined(separator:" "))")
+        }
+        return String(decoding:data,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines)
+    }
+
+    let scratch = ["--scratch-path",work.appendingPathComponent("swiftpm").path]
+    if test { try run(["swift","test"] + scratch) }
+    let release = ["swift","build","-c","release"] + scratch
+    try run(release)
+    let bin = try run(release + ["--show-bin-path"],capture:true)
+    let app = work.appendingPathComponent("DeskMuse.app")
+    let mac = app.appendingPathComponent("Contents/MacOS")
+    let resources = app.appendingPathComponent("Contents/Resources")
+    try fm.createDirectory(at:mac,withIntermediateDirectories:true)
+    try fm.createDirectory(at:resources,withIntermediateDirectories:true)
+    let helpers = app.appendingPathComponent("Contents/Helpers")
+    try fm.createDirectory(at:helpers,withIntermediateDirectories:true)
+    let helper = helpers.appendingPathComponent("DeskMuseCodex")
+    try fm.copyItem(at:URL(fileURLWithPath:bin).appendingPathComponent("DeskMuseCodex"),to:helper)
+    try run(["codesign","--force","--sign","-","--identifier","local.deskmuse.codex-helper",helper.path])
+    let executable = mac.appendingPathComponent("DeskMuse")
+    try fm.copyItem(at:URL(fileURLWithPath:bin).appendingPathComponent("DeskMuse"),to:executable)
+    try fm.copyItem(at:URL(fileURLWithPath:"Info.plist"),to:app.appendingPathComponent("Contents/Info.plist"))
+    try run(["scripts/packs","stage",resources.appendingPathComponent("Characters").path])
+    if test { try run(["scripts/test-packs"]) }
+    try run(["scripts/icon",resources.path])
+    try run(["codesign","--force","--sign","-",app.path])
+    try run(["codesign","--verify","--strict",app.path])
+    if test { try run([executable.path,"--verify"]) }
+    try run(["swift","scripts/install.swift",app.path])
+}
+
+do { try deliver() }
+catch { fputs("DeskMuse · \(error.localizedDescription)\n",stderr); exit(1) }

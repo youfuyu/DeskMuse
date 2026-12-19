@@ -1,0 +1,28 @@
+{
+  "delay" : [
+    1,
+    1
+  ],
+  "frames" : [
+    "body-0",
+    "body-1",
+    "body-2",
+    "body-3",
+    "body-4",
+    "body-5",
+    "body-6",
+    "body-7"
+  ],
+  "loops" : true,
+  "milliseconds" : [
+    650,
+    450,
+    400,
+    450,
+    600,
+    550,
+    550,
+    650
+  ],
+  "priority" : 0
+}

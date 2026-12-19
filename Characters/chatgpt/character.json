@@ -1,0 +1,21 @@
+{
+  "defaultPose" : "rest",
+  "id" : "chatgpt",
+  "name" : "ChatGPT",
+  "order" : [
+    "greet",
+    "reading",
+    "tea",
+    "thinking",
+    "shy",
+    "happy",
+    "idea",
+    "working",
+    "rest",
+    "confidence",
+    "confused",
+    "annoyed",
+    "sleeping"
+  ],
+  "version" : 2
+}

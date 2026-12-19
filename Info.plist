@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.deskmuse.DeskMuse</string>
+<key>CFBundleIconFile</key><string>DeskMuse.icns</string>
+<key>CFBundleDisplayName</key><string>DeskMuse</string>
+<key>CFBundleName</key><string>DeskMuse</string>
+<key>CFBundleExecutable</key><string>DeskMuse</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.1.0</string>
+<key>CFBundleVersion</key><string>12</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>LSUIElement</key><true/>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>

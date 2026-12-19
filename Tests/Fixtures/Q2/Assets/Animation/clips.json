@@ -1,0 +1,519 @@
+{
+  "annoyed" : {
+    "blink" : {
+      "delay" : [
+        4.2,
+        8.5
+      ],
+      "frames" : [
+        "blink-0",
+        "blink-1",
+        "blink-2",
+        "blink-0"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        40,
+        76,
+        38,
+        50
+      ],
+      "priority" : 1
+    }
+  },
+  "confidence" : {
+    "blink" : {
+      "delay" : [
+        4.2,
+        8.5
+      ],
+      "frames" : [
+        "blink-0",
+        "blink-1",
+        "blink-2",
+        "blink-0"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        40,
+        76,
+        38,
+        50
+      ],
+      "priority" : 1
+    }
+  },
+  "confused" : {
+    "blink" : {
+      "delay" : [
+        4.2,
+        8.5
+      ],
+      "frames" : [
+        "blink-0",
+        "blink-1",
+        "blink-2",
+        "blink-0"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        40,
+        76,
+        38,
+        50
+      ],
+      "priority" : 1
+    }
+  },
+  "greet" : {
+    "blink" : {
+      "delay" : [
+        4.2,
+        8.5
+      ],
+      "frames" : [
+        "blink-0",
+        "blink-1",
+        "blink-2",
+        "blink-0"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        40,
+        76,
+        38,
+        50
+      ],
+      "priority" : 1
+    }
+  },
+  "happy" : {
+    "accent" : {
+      "delay" : [
+        9,
+        16
+      ],
+      "frames" : [
+        "accent-0",
+        "accent-1",
+        "accent-2",
+        "accent-3",
+        "accent-4",
+        "accent-5",
+        "accent-6",
+        "accent-7"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        90,
+        90,
+        90,
+        90,
+        90,
+        90,
+        90,
+        90
+      ],
+      "priority" : 2
+    },
+    "gesture" : {
+      "delay" : [
+        12,
+        22
+      ],
+      "frames" : [
+        "gesture-0",
+        "gesture-1",
+        "gesture-2",
+        "gesture-3",
+        "gesture-4",
+        "gesture-5",
+        "gesture-6",
+        "gesture-7",
+        "gesture-8",
+        "gesture-9",
+        "gesture-10",
+        "gesture-11"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        60,
+        65,
+        90,
+        55,
+        70,
+        75,
+        60,
+        80,
+        60,
+        80,
+        95,
+        100
+      ],
+      "overlays" : {
+        "gesture-1" : "accent-0",
+        "gesture-10" : "accent-5",
+        "gesture-11" : "accent-7",
+        "gesture-2" : "accent-1",
+        "gesture-3" : "accent-2",
+        "gesture-4" : "accent-4",
+        "gesture-5" : "accent-6",
+        "gesture-6" : "accent-7",
+        "gesture-7" : "accent-0",
+        "gesture-8" : "accent-2",
+        "gesture-9" : "accent-3"
+      },
+      "priority" : 3
+    }
+  },
+  "idea" : {
+    "accent" : {
+      "delay" : [
+        9,
+        16
+      ],
+      "frames" : [
+        "accent-0",
+        "accent-1",
+        "accent-2",
+        "accent-3",
+        "accent-4",
+        "accent-5",
+        "accent-6",
+        "accent-7"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        90,
+        90,
+        90,
+        90,
+        90,
+        90,
+        90,
+        90
+      ],
+      "priority" : 2
+    },
+    "blink" : {
+      "delay" : [
+        4.2,
+        8.5
+      ],
+      "frames" : [
+        "blink-0",
+        "blink-1",
+        "blink-2",
+        "blink-0"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        40,
+        76,
+        38,
+        50
+      ],
+      "priority" : 1
+    },
+    "gesture" : {
+      "delay" : [
+        12,
+        22
+      ],
+      "frames" : [
+        "gesture-0",
+        "gesture-1",
+        "gesture-2",
+        "gesture-3",
+        "gesture-4",
+        "gesture-5",
+        "gesture-6",
+        "gesture-7",
+        "gesture-8",
+        "gesture-9",
+        "gesture-10",
+        "gesture-11"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        65,
+        75,
+        100,
+        65,
+        55,
+        70,
+        85,
+        95,
+        95,
+        95,
+        100,
+        115
+      ],
+      "overlays" : {
+        "gesture-10" : "accent-6",
+        "gesture-11" : "accent-7",
+        "gesture-4" : "accent-0",
+        "gesture-5" : "accent-1",
+        "gesture-6" : "accent-2",
+        "gesture-7" : "accent-3",
+        "gesture-8" : "accent-4",
+        "gesture-9" : "accent-5"
+      },
+      "priority" : 3
+    }
+  },
+  "reading" : {
+    "blink" : {
+      "delay" : [
+        4.2,
+        8.5
+      ],
+      "frames" : [
+        "blink-0",
+        "blink-1",
+        "blink-2",
+        "blink-0"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        40,
+        76,
+        38,
+        50
+      ],
+      "priority" : 1
+    }
+  },
+  "rest" : {
+    "blink" : {
+      "delay" : [
+        4.2,
+        8.5
+      ],
+      "frames" : [
+        "blink-0",
+        "blink-1",
+        "blink-2",
+        "blink-0"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        40,
+        76,
+        38,
+        50
+      ],
+      "priority" : 1
+    }
+  },
+  "shy" : {
+    "blink" : {
+      "delay" : [
+        4.2,
+        8.5
+      ],
+      "frames" : [
+        "blink-0",
+        "blink-1",
+        "blink-2",
+        "blink-0"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        40,
+        76,
+        38,
+        50
+      ],
+      "priority" : 1
+    }
+  },
+  "sleeping" : {
+    "body" : {
+      "delay" : [
+        1,
+        1
+      ],
+      "frames" : [
+        "body-0",
+        "body-1",
+        "body-2",
+        "body-3",
+        "body-4",
+        "body-5",
+        "body-6",
+        "body-7"
+      ],
+      "loops" : true,
+      "milliseconds" : [
+        650,
+        450,
+        400,
+        450,
+        600,
+        550,
+        550,
+        650
+      ],
+      "priority" : 0
+    }
+  },
+  "tea" : {
+    "accent" : {
+      "delay" : [
+        2.5,
+        4
+      ],
+      "frames" : [
+        "accent-0",
+        "accent-1",
+        "accent-2",
+        "accent-3",
+        "accent-4",
+        "accent-5",
+        "accent-6",
+        "accent-7"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        150,
+        150,
+        150,
+        150,
+        150,
+        150,
+        150,
+        150
+      ],
+      "priority" : 2
+    }
+  },
+  "thinking" : {
+    "blink" : {
+      "delay" : [
+        4.2,
+        8.5
+      ],
+      "frames" : [
+        "blink-0",
+        "blink-1",
+        "blink-2",
+        "blink-0"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        40,
+        76,
+        38,
+        50
+      ],
+      "priority" : 1
+    }
+  },
+  "working" : {
+    "accent" : {
+      "delay" : [
+        9,
+        16
+      ],
+      "frames" : [
+        "accent-0",
+        "accent-1",
+        "accent-2",
+        "accent-3",
+        "accent-4",
+        "accent-5",
+        "accent-6",
+        "accent-7"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        75,
+        75,
+        75,
+        75,
+        75,
+        75,
+        75,
+        75
+      ],
+      "priority" : 2
+    },
+    "blink" : {
+      "delay" : [
+        4.2,
+        8.5
+      ],
+      "frames" : [
+        "blink-0",
+        "blink-1",
+        "blink-2",
+        "blink-0"
+      ],
+      "loops" : false,
+      "milliseconds" : [
+        40,
+        76,
+        38,
+        50
+      ],
+      "priority" : 1
+    },
+    "body" : {
+      "delay" : [
+        1,
+        1
+      ],
+      "frames" : [
+        "body-0",
+        "body-1",
+        "body-2",
+        "body-3",
+        "body-4",
+        "body-5",
+        "body-6",
+        "body-7",
+        "body-0",
+        "body-1",
+        "body-2",
+        "body-3",
+        "body-4",
+        "body-5",
+        "body-6",
+        "body-7",
+        "body-0",
+        "body-1",
+        "body-2",
+        "body-3",
+        "body-4",
+        "body-7"
+      ],
+      "loops" : true,
+      "milliseconds" : [
+        115,
+        90,
+        115,
+        95,
+        110,
+        95,
+        110,
+        170,
+        105,
+        95,
+        110,
+        95,
+        120,
+        100,
+        115,
+        350,
+        130,
+        100,
+        110,
+        95,
+        120,
+        650
+      ],
+      "priority" : 0
+    }
+  }
+}

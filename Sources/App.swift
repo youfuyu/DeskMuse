@@ -1,0 +1,265 @@
+import AppKit
+import DeskMuseTasks
+import CodexBridge
+
+@main @MainActor
+final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = App()
+        app.setActivationPolicy(.accessory)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+    let panel = PetPanel(), bubble = PetPanel(), view = PetView()
+    let label = NSTextField(labelWithString:"")
+    let prefs = CommandLine.arguments.contains("--verify")
+        ? UserDefaults(suiteName:"local.deskmuse.DeskMuse.verify")! : UserDefaults.standard
+    let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
+    var settingsWindow: NSWindow?
+    var catalog: Catalog!
+    var model = Behavior()
+    let taskCenter = TaskCenter()
+    let localTasks = LocalTaskSource()
+    let codex = CodexTaskSource(portName:CommandLine.arguments.contains("--verify")
+        ? CodexPort.name+".verify."+String(ProcessInfo.processInfo.processIdentifier) : CodexPort.name)
+    var taskLibrary = TaskLibrary()
+    var taskMapping = TaskMapping(profiles:[:])
+    var timer: Timer?
+    var animation: AnimationLibrary { catalog.animation }
+    var store = CharacterStore(builtin:Bundle.main.resourceURL!.appendingPathComponent("Characters/"+CharacterStore.builtinID),home:
+        CommandLine.arguments.contains("--verify") ? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        : FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("DeskMuse"))
+    var motion = Motion()
+    var trip: Journey?
+    var nextWalk = Double.infinity
+    var mayMove: Bool { visible && !paused && !held && !reduceMotion && model.taskPose == nil }
+    private var autoDeadline: Double {
+        // Preserve the due time across idle poses. Leave room for a full round trip.
+        guard catalog.travel, nextWalk.isFinite, mayMove, prefs.bool(forKey:"wander"), model.canStroll,
+              model.deadline - max(now,nextWalk) > 10 else { return .infinity }
+        return nextWalk
+    }
+    var reduceMotion: Bool {
+        prefs.bool(forKey:"reduce") || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+    var held = false
+    var visible = true
+    var paused: Bool { prefs.bool(forKey:"pause") }
+    var size: CGFloat { CGFloat(max(100,min(280,prefs.integer(forKey:"size")))) }
+    var now: Double { ProcessInfo.processInfo.systemUptime }
+    var screens: [CGRect] { NSScreen.screens.map(\.visibleFrame) }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.contains("--verify") {
+            prefs.removePersistentDomain(forName:"local.deskmuse.DeskMuse.verify")
+            for key in ["pass","pause"] { prefs.set(false,forKey:key) }
+            prefs.set(10,forKey:"sleep")
+            prefs.set(true,forKey:"lines")
+            prefs.set(true,forKey:"blink")
+            prefs.set(true,forKey:"accent")
+            prefs.set(false,forKey:"reduce")
+            prefs.set(false,forKey:"wander")
+        } else {
+            prefs.importPreviousSettings()
+        }
+        prefs.register(defaults:["codexEnabled":true,"size":160,"top":true,"idle":true,"sleep":10,"lines":true])
+        do {
+            try store.migrateBuiltinID(prefs)
+            catalog = try store.load(prefs.string(forKey:"activeCharacter") ?? CharacterStore.builtinID)
+        }
+        catch {
+            let problem = error
+            do { catalog = try Catalog(store.builtin) }
+            catch { NSAlert(error:error).runModal(); NSApp.terminate(nil); return }
+            let alert = NSAlert()
+            alert.messageText = "角色资源未能载入，已暂用内置原版"
+            alert.informativeText = problem.localizedDescription
+            alert.runModal()
+        }
+
+        do {
+            taskLibrary = try TaskLibrary(folder:bundledTasks)
+            taskLibrary = try taskLibrary.includingUserTasks(from:userTasks,store:store)
+        } catch {
+            NSAlert(error:error).runModal()
+        }
+        prefs.register(defaults:["blink":true,"accent":true,"typing":true,"dream":true,"gesture":true])
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(accessibilityChanged),
+            name:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil)
+        let container = NSView()
+        panel.contentView = container
+        container.addSubview(view)
+        view.wantsLayer = true
+        view.settings = { [weak self] in self?.openSettings() }
+        view.begin = { [unowned self] in
+            held = true
+            render()
+        }
+        view.finish = { [unowned self] dragged in
+            held = false
+            if dragged { position(panel.frame.origin); reset() }
+            else { show(model.asleep ? .greet : (model.expressions.click.randomElement() ?? .greet)) }
+        }
+        bubble.ignoresMouseEvents = true
+        let box = NSView()
+        box.wantsLayer = true
+        box.layer?.backgroundColor = NSColor(red:0.99,green:0.97,blue:0.93,alpha:0.97).cgColor
+        box.layer?.cornerRadius = 15
+        bubble.contentView = box
+        label.textColor = NSColor(red:0.19,green:0.32,blue:0.21,alpha:1)
+        label.font = .systemFont(ofSize:13,weight:.medium)
+        box.addSubview(label)
+        status.button?.image = NSImage(systemSymbolName:"leaf.fill",accessibilityDescription:"DeskMuse 桌宠")
+        status.button?.toolTip = "DeskMuse · "+catalog.info.name
+        let menu = NSMenu()
+        menu.delegate = self
+        status.menu = menu
+        let saved = prefs.string(forKey:"origin").map { NSPointFromString($0) }
+        position(saved)
+        reset()
+        panel.orderFrontRegardless()
+        connectTaskSources()
+        if CommandLine.arguments.contains("--settings") { openSettings() }
+        if CommandLine.arguments.contains("--verify") { verify() }
+    }
+    @objc private func accessibilityChanged(_ note:Notification) { render() }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        guard catalog != nil, !screens.isEmpty else { return }
+        position(panel.frame.origin)
+        render()
+    }
+    func position(_ point: CGPoint?) {
+        let origin = Geometry.fit(point,size,screens)
+        panel.setFrame(NSRect(origin:origin,size:NSSize(width:size,height:size)),display:true)
+        prefs.set(NSStringFromPoint(origin),forKey:"origin")
+    }
+    func reset() {
+        model.expressions = catalog.choices(prefs)
+        taskMapping = taskLibrary.mapping(for:catalog)
+        model.random = prefs.bool(forKey:"idle")
+        model.sleepMinutes = prefs.integer(forKey:"sleep")
+        model.reset(at:now,taskPose:taskMapping.active(taskCenter.engine.foreground))
+        render(restart:true)
+    }
+    func show(_ p:Pose) {
+        model.send(.userInteraction(p),at:now)
+        render(restart:true)
+    }
+    func startTrip(_ kind:Trip, automatic:Bool = false) {
+        guard catalog.travel, mayMove, let screen = panel.screen?.visibleFrame,
+              let route = Route(kind,origin:panel.frame.origin,size:size,screen:screen),
+              let journey = Journey(route,root:catalog.root,now:{ self.now }) else {
+            nextWalk = .infinity
+            render()
+            return
+        }
+        if !automatic { model.reset(at:now) }
+        timer?.invalidate()
+        timer = nil
+        nextWalk = .infinity
+        bubble.orderOut(nil)
+        motion = Motion()
+        view.displayFrame(nil)
+        view.breathe(false)
+        trip = journey
+        drawStep()
+    }
+
+    private func drawStep() {
+        guard let trip else { return }
+        panel.setFrameOrigin(CGPoint(x:trip.frame.x,y:trip.route.origin.y))
+        view.showStill(trip.picture)
+        schedule()
+    }
+
+    private func interruptTrip() {
+        guard trip != nil else { return }
+        trip = nil
+        prefs.set(NSStringFromPoint(panel.frame.origin),forKey:"origin")
+        view.showStill(nil)
+    }
+
+    func render(restart:Bool = false) {
+        interruptTrip()
+        if !mayMove || !prefs.bool(forKey:"wander") || model.asleep {
+            nextWalk = .infinity
+        } else if restart || !nextWalk.isFinite {
+            nextWalk = now + .random(in:120...240)
+        }
+        timer?.invalidate()
+        timer = nil
+        bubble.orderOut(nil)
+        let active = visible && !held && !paused && !model.asleep
+        panel.level = prefs.bool(forKey:"top") ? .floating : .normal
+        panel.ignoresMouseEvents = prefs.bool(forKey:"pass")
+        let visual = catalog.resolve(model.pose)
+        let style = catalog.styles[visual.rawValue]!
+        view.frame = CGRect(x:0,y:-style.offset*size/512,width:size,height:size)
+        view.image = catalog.pictures[visual]
+        let bodyEnabled = visible && !held && !paused && !reduceMotion &&
+            animation.clips[visual]?[.body] != nil && (!model.asleep || visual == .sleeping) &&
+            (visual != .working || prefs.bool(forKey:"typing")) &&
+            (visual != .sleeping || prefs.bool(forKey:"dream"))
+        view.setBody(bodyEnabled ? visual : nil,using:animation)
+        view.breathe(active && !reduceMotion && model.pose != .sleeping && view.loopPose == nil)
+        refreshMotion(restart:restart)
+        guard active else { return }
+        if model.speaking && !style.line.isEmpty && prefs.bool(forKey:"lines") {
+            label.stringValue = style.line
+            label.sizeToFit()
+            let w = ceil(label.frame.width)+26
+            label.setFrameOrigin(.init(x:13,y:8))
+            let f = panel.frame
+            let s = panel.screen?.visibleFrame ?? screens.first ?? f
+            let y = f.maxY+34 > s.maxY ? f.minY-34 : f.maxY
+            bubble.setFrame(CGRect(x:max(s.minX,min(f.midX-w/2,s.maxX-w)),y:y,width:w,height:32),display:true)
+            bubble.level = panel.level
+            bubble.orderFrontRegardless()
+        }
+        schedule()
+    }
+
+    func refreshMotion(restart:Bool = false) {
+        let visual = catalog.resolve(model.pose)
+        let active = visible && !held && !paused && !model.asleep && !reduceMotion
+        let enabled = Set([Action.blink,.accent,.gesture].filter { active && prefs.bool(forKey:$0.rawValue) })
+        let clips = animation.playbackClips(for:visual,gestures:enabled.contains(.gesture))
+        let wasGesturing = motion.gestureFrame != nil
+        motion.update(pose:visual, clips:clips, enabled:enabled, at:now, restart:restart)
+        if motion.gestureFrame != nil || (wasGesturing && view.loopPose == nil) {
+            view.showStill(animation.layer(for:visual,action:.gesture,frame:motion.gestureFrame))
+        }
+        view.displayFrame(animation.layer(for:visual,action:motion.current,frame:motion.overlayFrame))
+    }
+
+    private func schedule() {
+        let deadline = min(model.deadline,trip?.deadline ?? min(autoDeadline,motion.deadline))
+        guard deadline.isFinite else { return }
+        timer = Timer.scheduledTimer(withTimeInterval:max(0.001,deadline-now),repeats:false) { [weak self] fired in
+            MainActor.assumeIsolated {
+                guard let self, self.timer === fired else { return }
+                self.timer = nil
+                let time = self.now
+                if time >= self.model.deadline {
+                    self.model.update(time)
+                    self.render()
+                } else if self.trip != nil {
+                    if self.mayMove && self.trip?.advance(at:time) == true {
+                        self.drawStep()
+                    } else {
+                        self.render(restart:true)
+                    }
+                } else if time >= self.autoDeadline {
+                    self.startTrip(.stroll,automatic:true)
+                } else {
+                    // An animation tick must not reorder the panel or the speech bubble.
+                    self.refreshMotion()
+                    self.schedule()
+                }
+            }
+        }
+    }
+
+}

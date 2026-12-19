@@ -1,0 +1,15 @@
+#!/bin/zsh
+set -eu
+cd "${0:A:h:h}"
+work="${DESKMUSE_WORK:-.build}"
+mkdir -p "$work"
+src=(TaskSystem/*.swift Sources/{Behavior,TaskProfiles,Motion,Expressions,Rendering,Travel,ActionPackage,PackValidation,Characters,CharacterStore}.swift scripts/packs*.swift)
+bin="$work/pack-tool"
+for f in "$0" "${src[@]}"; do
+    if [[ ! -x "$bin" || "$f" -nt "$bin" ]]; then
+        swiftc "${src[@]}" -o "$bin.$$"
+        mv "$bin.$$" "$bin"
+        break
+    fi
+done
+exec "$bin" "$@"

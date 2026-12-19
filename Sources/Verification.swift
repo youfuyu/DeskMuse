@@ -1,0 +1,256 @@
+import AppKit
+import DeskMuseTasks
+
+extension App {
+    func verify() {
+        precondition(panel.isVisible && !panel.isOpaque && !panel.canBecomeKey && !panel.isKeyWindow)
+        let menu = NSMenu()
+        menuNeedsUpdate(menu)
+        selectItem(menu.items.first!)
+        precondition(settingsWindow?.isVisible == true)
+        precondition(settingsWindow?.title == "DeskMuse · 表情设置")
+        precondition(menu.items.last?.title == "退出 DeskMuse")
+        precondition(Bundle.main.bundleIdentifier == "local.deskmuse.DeskMuse")
+        precondition(Bundle.main.executableURL?.lastPathComponent == "DeskMuse")
+        try! verifyPackages()
+        try! verifyCodex()
+        settingsWindow?.close()
+        for i in menu.items.last(where:{$0.submenu != nil})!.submenu!.items {
+            selectItem(i)
+            panel.display()
+            precondition(view.image === catalog.pictures[Pose(rawValue:String((i.representedObject as! String).dropFirst(5)))!])
+        }
+        model.send(.sleep,at:now)
+        render()
+        func toggle(_ key:String) {
+            selectItem(menu.items.first { $0.representedObject as? String == key }!)
+        }
+        precondition(model.asleep && timer == nil)
+        if !reduceMotion && animation.clips[.sleeping]?[.body] != nil {
+            precondition(view.loopPose == .sleeping)
+            for key in ["pause","dream","reduce","visible"] {
+                toggle(key)
+                precondition(view.loopPose == nil && timer == nil && model.asleep)
+                toggle(key)
+                precondition(view.loopPose == .sleeping && timer == nil)
+            }
+        }
+        view.finish(false)
+        precondition(model.pose == .greet && !model.asleep && view.loopPose == nil)
+        show(.working)
+        if !reduceMotion && animation.clips[.working]?[.body] != nil {
+            precondition(view.loopPose == .working)
+            toggle("typing")
+            precondition(view.loopPose == nil)
+            toggle("typing")
+            precondition(view.loopPose == .working)
+            view.begin()
+            precondition(view.loopPose == nil && timer == nil)
+            view.finish(true)
+            precondition(view.loopPose == nil)
+        }
+        // A layer behind an opaque face would pass frame loading checks but never be visible.
+        show(.rest)
+        panel.display()
+        func eyePixels(_ name:String?) -> Data {
+            view.displayFrame(animation.layer(for:.rest,action:.blink,frame:name))
+            CATransaction.flush()
+            let ctx = CGContext(data:nil,width:512,height:512,bitsPerComponent:8,bytesPerRow:0,
+                                space:CGColorSpace(name:CGColorSpace.sRGB)!,
+                                bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.scaleBy(x:512/size,y:512/size)
+            view.layer!.render(in:ctx)
+            let crop = ctx.makeImage()!
+            return NSBitmapImageRep(cgImage:crop).representation(using:.png,properties:[:])!
+        }
+        if let blink = animation.clips[.rest]?[.blink] {
+            let openEye = eyePixels(nil)
+            precondition(blink.frames.contains { eyePixels($0) != openEye })
+            precondition(eyePixels(nil) == openEye)
+        }
+        for key in ["visible","pass","pause"] {
+            let i = menu.items.first { $0.representedObject as? String == key }!
+            selectItem(i)
+            if key == "visible" { precondition(!panel.isVisible && timer == nil) }
+            if key == "pass" { precondition(panel.ignoresMouseEvents) }
+            if key == "pause" { precondition(timer == nil) }
+            selectItem(i)
+        }
+        precondition(panel.isVisible && !panel.ignoresMouseEvents && timer != nil)
+        show(.idea)
+        if !reduceMotion && animation.clips[.idea]?[.blink] != nil { precondition(motion.deadline.isFinite) }
+        for key in ["reduce","pause","visible"] {
+            let option = menu.items.first { $0.representedObject as? String == key }!
+            selectItem(option)
+            precondition(motion.deadline.isInfinite && motion.player.frame == nil)
+            selectItem(option)
+        }
+        model.feedback = 0.25
+        show(.idea)
+        let expectsLine = !(catalog.styles[catalog.resolve(.idea).rawValue]?.line.isEmpty ?? true)
+        precondition(bubble.isVisible == expectsLine)
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.6) { [self] in
+            precondition(model.pose == model.expressions.base && !bubble.isVisible)
+            Task { @MainActor in
+                if !reduceMotion {
+                    await verifyGestures(menu)
+                    if catalog.travel { await verifyTravel(menu) }
+                }
+                print("PASS: \(catalog.poses.count) menu poses, panel, hide, pass-through, pause, restore, motion controls, typing, sleep, wake, feedback timer")
+                prefs.removePersistentDomain(forName:"local.deskmuse.DeskMuse.verify")
+                selectItem(menu.items.last!)
+            }
+        }
+    }
+
+    private func verifyGestures(_ menu:NSMenu) async {
+        func toggle(_ key:String) {
+            selectItem(menu.items.first { $0.representedObject as? String == key }!)
+        }
+        model.feedback = 3.5
+        for pose in [Pose.happy,.idea] {
+            guard let clip = animation.clips[pose]?[.gesture], clip.duration < 1.8 else { continue }
+            show(pose)
+            let start = now
+            var seen = Set<String>()
+            var sawAccent = false
+            while let name = motion.gestureFrame {
+                precondition(now-start < 2 && model.pose == pose)
+                let cel = animation.layer(for:pose,action:.gesture,frame:name)
+                precondition(cel != nil && view.showing(cel!))
+                seen.insert(name)
+                if motion.overlayFrame != nil { sawAccent = true }
+                try? await Task.sleep(nanoseconds:25_000_000)
+            }
+            precondition(!seen.isEmpty && view.showingOriginal)
+            if seen.count == Set(clip.frames).count && clip.overlays?.isEmpty == false { precondition(sawAccent) }
+            show(pose)
+            precondition(motion.gestureFrame == clip.frames.first)
+            toggle("gesture")
+            precondition(motion.gestureFrame == nil && view.showingOriginal)
+            toggle("gesture")
+            toggle("accent")
+            precondition(motion.gestureFrame != nil && motion.overlayFrame == nil)
+            toggle("accent")
+            view.begin()
+            precondition(view.showingOriginal && timer == nil)
+            view.finish(true)
+        }
+        show(.happy)
+        show(.working)
+        if animation.clips[.working]?[.body] != nil { precondition(view.loopPose == .working && motion.gestureFrame == nil) }
+        reset()
+        print("PASS: happy and idea cels, paired accents, replay, original art restoration and interruption")
+    }
+
+    private func verifyTravel(_ menu:NSMenu) async {
+        func choose(_ key:String) {
+            menuNeedsUpdate(menu)
+            let item = menu.items.first { $0.representedObject as? String == key }!
+            precondition(item.isEnabled)
+            selectItem(item)
+        }
+        let origin = panel.frame.origin
+        for key in ["turn","stroll"] {
+            let start = now
+            choose(key)
+            precondition(trip != nil && timer != nil && view.loopPose == nil)
+            var directions = Set<String>()
+            var distance:CGFloat = 0
+            while let current = trip {
+                precondition(now-start < 18 && panel.frame.origin.y == origin.y)
+                precondition(abs(panel.frame.origin.x-current.frame.x) <= 1 && current.picture != nil)
+                directions.insert(String(current.frame.name.prefix { $0 != "-" }))
+                distance = max(distance,abs(panel.frame.origin.x-origin.x))
+                try? await Task.sleep(nanoseconds:30_000_000)
+            }
+            precondition(panel.frame.origin == origin && !model.asleep && timer != nil)
+            if key == "turn" { precondition(distance == 0 && directions == ["turn"]) }
+            else { precondition(distance > 0 && directions == ["left","right","turn"]) }
+        }
+        choose("wander")
+        let lastInteraction = model.last
+        nextWalk = now + 0.05
+        render()
+        for _ in 0..<50 {
+            if trip != nil { break }
+            try? await Task.sleep(nanoseconds:30_000_000)
+        }
+        precondition(trip != nil && model.last == lastInteraction)
+        view.begin()
+        precondition(trip == nil && timer == nil)
+        view.finish(true)
+        choose("wander")
+        for key in ["stopTrip","pause","reduce","visible"] {
+            choose("turn")
+            choose(key)
+            precondition(trip == nil)
+            if key != "stopTrip" { choose(key) }
+        }
+        print("PASS: turn in place, two-way walk, return to origin, auto walk, drag and menu interruption")
+    }
+}
+
+extension App {
+    // Exercise a real second pack in the isolated --verify environment only.
+    private func verifyPackages() throws {
+        defer { try? FileManager.default.removeItem(at:store.home) }
+        let demo = store.home.appendingPathComponent("fixture")
+        let original = catalog!
+        try store.exportPose(.reading,from:original,to:demo.appendingPathComponent("Poses/custom"))
+        let task = TaskProfile(name:"测试任务",working:"custom")
+        let profile = CharacterInfo(version:1,id:"test-fixture",name:"测试角色",defaultPose:"custom",tasks:["job":task])
+        try PackFiles.write(profile,to:demo.appendingPathComponent("character.json"))
+        activate(try store.install(demo))
+        let menu = NSMenu()
+        menuNeedsUpdate(menu)
+        precondition(catalog.poses.count == 1 && !catalog.travel && settingsWindow?.isVisible == true)
+        let tasks = menu.item(withTitle:"本地任务演示")!.submenu!
+        for id in taskLibrary.definitions.keys {
+            precondition(tasks.item(withTitle:taskMapping.profiles[id]!.name)?.submenu != nil)
+        }
+        let commands = tasks.item(withTitle:"测试任务")!.submenu!
+        selectItem(commands.items.first!)
+        precondition(taskCenter.engine.foreground?.task == "job" && model.pose.rawValue == "custom")
+        let roles = menu.items.first(where:{$0.title.hasPrefix("角色 ·")})!.submenu!
+        selectItem(roles.items.first(where:{$0.representedObject as? String == "character:"+CharacterStore.builtinID})!)
+        precondition(catalog.info.id == original.info.id && taskCenter.engine.foreground?.task == "job" && model.pose == .working)
+        let localRun = taskCenter.engine.foreground!.key.run
+        let customTask = userTasks.appendingPathComponent("job")
+        try FileManager.default.createDirectory(at:customTask,withIntermediateDirectories:true)
+        let file = customTask.appendingPathComponent("task.json")
+        try PackFiles.write(TaskProfile(name:"本地测试",working:"reading"),to:file)
+        selectItem(tasks.item(withTitle:"重新载入任务")!)
+        precondition(model.pose == .reading && taskCenter.engine.foreground?.key.run == localRun)
+        try Data("{}".utf8).write(to:file)
+        do { try reloadTasks(); preconditionFailure("Invalid task accepted") } catch is PackError {}
+        precondition(taskMapping.profiles["job"]?.name == "本地测试" && model.pose == .reading)
+        try FileManager.default.removeItem(at:customTask)
+        try reloadTasks()
+        precondition(model.pose == .working && taskCenter.engine.foreground?.key.run == localRun)
+        print("PASS: local task reload, active run preservation and invalid definition rollback")
+        localTasks.send(TaskEvent(task:"job",run:localRun,action:.cancel))
+        let first = LocalTaskSource(id:"demo-a"), second = LocalTaskSource(id:"demo-b")
+        precondition(taskCenter.connect(first) && taskCenter.connect(second))
+        taskMapping = TaskMapping(profiles:["a":TaskProfile(name:"前台任务",working:"tea"),
+                                           "job":TaskProfile(name:"后台任务",working:"reading")])
+        second.send(TaskEvent(task:"job",run:"1",action:.start))
+        first.send(TaskEvent(task:"a",run:"1",action:.start))
+        precondition(model.pose == .tea && view.image === catalog.pictures[catalog.resolve(.tea)])
+        first.send(TaskEvent(task:"a",run:"1",action:.success))
+        precondition(model.pose == .reading && view.image === catalog.pictures[catalog.resolve(.reading)])
+        let pending = timer
+        first.send(TaskEvent(task:"a",run:"1",action:.failure))
+        precondition(timer === pending && !model.speaking && taskCenter.engine.foreground?.task == "job")
+        taskCenter.disconnect(first.sourceID)
+        taskCenter.disconnect(second.sourceID)
+        precondition(taskCenter.engine.runs.isEmpty && model.taskPose == nil)
+        print("PASS: independent sources, immediate task handoff, stale events and disconnect")
+        activate(try store.change(.idea,in:catalog,source:catalog.files[.tea]))
+        show(.idea)
+        precondition(motion.gestureFrame == nil && view.showingOriginal)
+        activate(try store.change(.idea,in:catalog,source:nil))
+        precondition(catalog.replaced.isEmpty)
+        print("PASS: role switch, dynamic task menu, active task remapping, single pose override and restore")
+    }
+}
