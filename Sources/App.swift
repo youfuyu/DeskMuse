@@ -1,6 +1,7 @@
 import AppKit
 import DeskMuseTasks
 import CodexBridge
+import ServiceManagement
 
 @main @MainActor
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -31,6 +32,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var pendingChatOutcome: ChatReplyOutcome?
     var customBubbleLine: String?
     var suppressBubble = false
+    private var bubbleVisibleTarget = false
     let codex = CodexTaskSource(portName:CommandLine.arguments.contains("--verify")
         ? CodexPort.name+".verify."+String(ProcessInfo.processInfo.processIdentifier) : CodexPort.name)
     var taskLibrary = TaskLibrary()
@@ -97,6 +99,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         prefs.register(defaults:["blink":true,"accent":true,"typing":true,"dream":true,"gesture":true])
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(accessibilityChanged),
             name:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(systemDidWake),
+            name:NSWorkspace.didWakeNotification,object:nil)
         installEditShortcuts()
         let container = NSView()
         panel.contentView = container
@@ -107,10 +111,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             self.held = false
             if self.aiSession.config.doubleClickOpensChat {
+                self.model.cancelUserFeedback(at: self.now)
+                self.customBubbleLine = nil
+                self.suppressBubble = false
                 self.render()
                 self.openAIChat()
             } else {
-                self.show(self.model.asleep ? .greet : (self.model.expressions.click.randomElement() ?? .greet))
+                self.show(self.model.asleep ? .greet : self.model.pickClickPose())
             }
         }
         view.begin = { [unowned self] in
@@ -120,13 +127,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.finish = { [unowned self] dragged in
             held = false
             if dragged { position(panel.frame.origin); reset() }
-            else { show(model.asleep ? .greet : (model.expressions.click.randomElement() ?? .greet)) }
+            else { show(model.asleep ? .greet : model.pickClickPose()) }
         }
         bubble.ignoresMouseEvents = true
+        bubble.hasShadow = true
         let box = NSView()
         box.wantsLayer = true
         box.layer?.backgroundColor = NSColor(red:0.99,green:0.97,blue:0.93,alpha:0.97).cgColor
         box.layer?.cornerRadius = 15
+        box.layer?.borderColor = NSColor(red:0.24,green:0.41,blue:0.31,alpha:0.16).cgColor
+        box.layer?.borderWidth = 0.8
         bubble.contentView = box
         label.textColor = NSColor(red:0.19,green:0.32,blue:0.21,alpha:1)
         label.font = .systemFont(ofSize:13,weight:.medium)
@@ -145,6 +155,77 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.contains("--verify") { verify() }
     }
     @objc private func accessibilityChanged(_ note:Notification) { render() }
+
+    @objc private func systemDidWake(_ note:Notification) {
+        guard catalog != nil else { return }
+        if !screens.isEmpty { position(panel.frame.origin) }
+        if !model.asleep && model.taskPose == nil && !paused {
+            model.reset(at: now)
+        }
+        render()
+    }
+
+    var launchAtLoginEnabled: Bool {
+        guard !CommandLine.arguments.contains("--verify") else { return false }
+        return SMAppService.mainApp.status == .enabled
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) -> String? {
+        guard !CommandLine.arguments.contains("--verify") else { return nil }
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+                if SMAppService.mainApp.status == .requiresApproval {
+                    return "已在系统登录项登记，请在「系统设置 → 通用 → 登录项」中允许 DeskMuse。"
+                }
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            return nil
+        } catch {
+            return "更新开机自启动失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func showBubblePanel(frame: CGRect, level: NSWindow.Level) {
+        let shouldAnimate = !CommandLine.arguments.contains("--verify") && !reduceMotion && !bubble.isVisible
+        bubbleVisibleTarget = true
+        bubble.setFrame(frame, display: true)
+        bubble.level = level
+        if shouldAnimate {
+            bubble.alphaValue = 0
+            bubble.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.16
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                bubble.animator().alphaValue = 1
+            }
+        } else {
+            bubble.alphaValue = 1
+            bubble.orderFrontRegardless()
+        }
+    }
+
+    private func hideBubblePanel(immediate: Bool = false) {
+        bubbleVisibleTarget = false
+        guard bubble.isVisible else { return }
+        if immediate || CommandLine.arguments.contains("--verify") || reduceMotion {
+            bubble.alphaValue = 1
+            bubble.orderOut(nil)
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.16
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            bubble.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.bubbleVisibleTarget else { return }
+                self.bubble.orderOut(nil)
+                self.bubble.alphaValue = 1
+            }
+        })
+    }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         guard catalog != nil, !screens.isEmpty else { return }
@@ -262,7 +343,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         timer?.invalidate()
         timer = nil
         nextWalk = .infinity
-        bubble.orderOut(nil)
+        hideBubblePanel(immediate: true)
         motion = Motion()
         view.displayFrame(nil)
         view.breathe(false)
@@ -293,7 +374,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         timer?.invalidate()
         timer = nil
-        bubble.orderOut(nil)
         let active = visible && !held && !paused && !model.asleep
         panel.level = prefs.bool(forKey:"top") ? .floating : .normal
         panel.ignoresMouseEvents = prefs.bool(forKey:"pass")
@@ -312,7 +392,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             customBubbleLine = nil
             suppressBubble = false
         }
-        guard active else { return }
+        guard active else {
+            hideBubblePanel(immediate: held || !visible)
+            return
+        }
         let bubbleText = customBubbleLine ?? style.line
         if model.speaking && !suppressBubble && !bubbleText.isEmpty && prefs.bool(forKey:"lines") {
             label.stringValue = bubbleText
@@ -322,9 +405,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let f = panel.frame
             let s = panel.screen?.visibleFrame ?? screens.first ?? f
             let y = f.maxY+34 > s.maxY ? f.minY-34 : f.maxY
-            bubble.setFrame(CGRect(x:max(s.minX,min(f.midX-w/2,s.maxX-w)),y:y,width:w,height:32),display:true)
-            bubble.level = panel.level
-            bubble.orderFrontRegardless()
+            showBubblePanel(frame: CGRect(x:max(s.minX,min(f.midX-w/2,s.maxX-w)),y:y,width:w,height:32), level: panel.level)
+        } else {
+            hideBubblePanel()
         }
         schedule()
     }

@@ -4,9 +4,9 @@ extension App {
     /// The release self-test uses its own Mach port and never touches the real CLI or hooks.
     func verifyCodex() throws {
         precondition(codex.isListening)
-        func runHelper(_ arguments: [String], stdin: Data? = nil) throws {
+        func runHelper(_ arguments: [String], binary: String = "DeskMuseCodex", stdin: Data? = nil) throws {
             let helper = Process()
-            helper.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/DeskMuseCodex")
+            helper.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(binary)")
             helper.arguments = arguments
             helper.environment = ["DESKMUSE_VERIFY_PORT":String(ProcessInfo.processInfo.processIdentifier)]
             let input = Pipe(), output = Pipe()
@@ -42,11 +42,11 @@ extension App {
         try send("Interrupt",turn:"next")
         precondition(model.taskPose == nil && !model.speaking && taskCenter.engine.runs.isEmpty)
 
-        // Verify multi-client routing (Antigravity mapped to "research" for current character, then disabled).
+        // Verify multi-client routing via DeskMuseHook alias (Antigravity mapped to "research", then disabled).
         var customHooks = hookConfig
         customHooks.setBinding(CharacterHookBinding(enabled: true, taskID: "research"), characterID: catalog.info.id, clientID: "antigravity")
         try saveClientHookConfig(customHooks)
-        try runHelper(["emit", "--client", "antigravity", "--phase", "working", "--session", "ag-1", "--turn", "t1"])
+        try runHelper(["emit", "--client", "antigravity", "--phase", "working", "--session", "ag-1", "--turn", "t1"], binary: "DeskMuseHook")
         precondition(model.pose == taskMapping.profiles["research"]?.pose(.working) && codex.receivedCount(for: "antigravity") >= 1)
         customHooks.setBinding(CharacterHookBinding(enabled: false, taskID: "research"), characterID: catalog.info.id, clientID: "antigravity")
         try saveClientHookConfig(customHooks)

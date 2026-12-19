@@ -172,3 +172,33 @@ import Foundation
     b.update(4.5)
     #expect(b.pose == .thinking && !b.speaking)
 }
+
+@Test func nonRepeatingClickIdleAndCancelUserFeedback() {
+    var b = Behavior()
+    b.expressions.click = [.greet, .happy]
+    b.expressions.idle = [.reading, .tea]
+    b.idleDelay = { 60 }
+    b.dwell = { 20 }
+    b.reset(at: 0)
+
+    var prevClick: Pose?
+    for _ in 0..<12 {
+        let next = b.pickClickPose()
+        #expect(next != prevClick)
+        prevClick = next
+    }
+
+    b.send(.userInteraction(.happy), at: 1)
+    #expect(b.pose == .happy && b.speaking)
+    b.cancelUserFeedback(at: 1.2)
+    #expect(b.pose == .rest && !b.speaking)
+
+    b.reset(at: 0)
+    b.update(60)
+    let firstIdle = b.pose
+    #expect(firstIdle == .reading || firstIdle == .tea)
+    b.update(80)
+    #expect(b.pose == .rest)
+    b.update(140)
+    #expect(b.pose != firstIdle && (b.pose == .reading || b.pose == .tea))
+}

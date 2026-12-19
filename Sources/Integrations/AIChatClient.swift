@@ -69,6 +69,35 @@ struct AIMessage: Identifiable, Equatable, Sendable {
     }
 }
 
+struct AIConversationThread: Identifiable, Equatable, Sendable {
+    let id: UUID
+    var title: String
+    var updatedAt: Date
+    var messages: [AIMessage]
+
+    init(
+        id: UUID = UUID(),
+        title: String? = nil,
+        updatedAt: Date = Date(),
+        messages: [AIMessage] = []
+    ) {
+        self.id = id
+        self.messages = messages
+        self.updatedAt = updatedAt
+        self.title = title ?? Self.derivedTitle(from: messages)
+    }
+
+    static func derivedTitle(from messages: [AIMessage]) -> String {
+        guard let firstUser = messages.first(where: { $0.role == .user })?.content
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !firstUser.isEmpty else {
+            return "新对话"
+        }
+        let firstLine = firstUser.components(separatedBy: .newlines).first ?? firstUser
+        return firstLine.count <= 18 ? firstLine : String(firstLine.prefix(18)) + "…"
+    }
+}
+
 struct AIChunk: Equatable, Sendable {
     var reasoning: String = ""
     var content: String = ""
@@ -509,6 +538,8 @@ final class AIChatSession: ObservableObject {
     }
 
     @Published private(set) var config: AIChatConfig
+    @Published var threads: [AIConversationThread] = []
+    @Published var activeThreadID: UUID
     @Published var messages: [AIMessage] = []
     @Published var draft: String = ""
     @Published private(set) var isBusy = false
@@ -518,6 +549,7 @@ final class AIChatSession: ObservableObject {
     @Published var copiedMessageID: UUID?
     @Published var copiedCodeBlockKey: String?
     @Published var isNearBottom = true
+    @Published var focusTrigger: Int = 0
 
     let store: AIConfigStore
     private let transport: any AITransport
@@ -543,8 +575,16 @@ final class AIChatSession: ObservableObject {
         let loaded = store.load()
         self.config = loaded
         self.lastConfigModified = store.configModificationDate()
-        if loaded.persistHistory {
-            self.messages = store.loadHistory()
+        let restored = loaded.persistHistory ? store.loadThreads() : []
+        if let first = restored.first {
+            self.threads = restored
+            self.activeThreadID = first.id
+            self.messages = first.messages
+        } else {
+            let initial = AIConversationThread()
+            self.threads = [initial]
+            self.activeThreadID = initial.id
+            self.messages = []
         }
         self.taskSource.onStop = { [weak self] in
             self?.currentTask?.cancel()
@@ -609,9 +649,80 @@ final class AIChatSession: ObservableObject {
         try? saveConfig(updated)
     }
 
+    func requestComposerFocus() {
+        focusTrigger &+= 1
+    }
+
+    private func syncActiveThreadFromMessages() {
+        let now = Date()
+        if let index = threads.firstIndex(where: { $0.id == activeThreadID }) {
+            threads[index].messages = messages
+            threads[index].updatedAt = now
+            threads[index].title = AIConversationThread.derivedTitle(from: messages)
+        } else {
+            let created = AIConversationThread(id: activeThreadID, updatedAt: now, messages: messages)
+            threads.insert(created, at: 0)
+        }
+    }
+
+    func newThread() {
+        stopGenerating()
+        syncActiveThreadFromMessages()
+        if messages.isEmpty {
+            requestComposerFocus()
+            return
+        }
+        let fresh = AIConversationThread()
+        threads.insert(fresh, at: 0)
+        activeThreadID = fresh.id
+        messages = []
+        expandedReasoningIDs.removeAll()
+        copiedMessageID = nil
+        copiedCodeBlockKey = nil
+        statusError = nil
+        isNearBottom = true
+        requestComposerFocus()
+    }
+
+    func selectThread(_ id: UUID) {
+        guard id != activeThreadID, let target = threads.first(where: { $0.id == id }) else { return }
+        stopGenerating()
+        syncActiveThreadFromMessages()
+        activeThreadID = target.id
+        messages = target.messages
+        expandedReasoningIDs.removeAll()
+        copiedMessageID = nil
+        copiedCodeBlockKey = nil
+        statusError = nil
+        isNearBottom = true
+        requestComposerFocus()
+    }
+
+    func deleteThread(_ id: UUID) {
+        if id == activeThreadID {
+            stopGenerating()
+        }
+        threads.removeAll { $0.id == id }
+        if threads.isEmpty {
+            let fresh = AIConversationThread()
+            threads = [fresh]
+            activeThreadID = fresh.id
+            messages = []
+        } else if id == activeThreadID {
+            activeThreadID = threads[0].id
+            messages = threads[0].messages
+        }
+        statusError = nil
+        isNearBottom = true
+        persistHistoryIfEnabled()
+    }
+
     func clearHistory() {
         stopGenerating()
         messages.removeAll()
+        let fresh = AIConversationThread()
+        threads = [fresh]
+        activeThreadID = fresh.id
         expandedReasoningIDs.removeAll()
         copiedMessageID = nil
         copiedCodeBlockKey = nil
@@ -634,13 +745,22 @@ final class AIChatSession: ObservableObject {
                 messages.remove(at: index)
             }
         }
+        syncActiveThreadFromMessages()
         persistHistoryIfEnabled()
     }
 
     private func persistHistoryIfEnabled() {
+        syncActiveThreadFromMessages()
         guard config.persistHistory else { return }
-        let completed = messages.filter { !$0.isStreaming }
-        try? store.saveHistory(completed)
+        let snapshot = threads.map { thread in
+            AIConversationThread(
+                id: thread.id,
+                title: thread.title,
+                updatedAt: thread.updatedAt,
+                messages: thread.messages.filter { !$0.isStreaming }
+            )
+        }
+        try? store.saveThreads(snapshot)
     }
 
     nonisolated static func buildRequest(
@@ -772,16 +892,32 @@ final class AIChatSession: ObservableObject {
         return last.id == messageID && last.role == .assistant && last.error != nil
     }
 
-    func retry(messageID: UUID? = nil) {
-        guard !isBusy else { return }
-        if let messageID, !canRetry(messageID: messageID) { return }
+    func canRegenerate(messageID: UUID) -> Bool {
+        guard !isBusy, messages.count >= 2, let last = messages.last else { return false }
+        return last.id == messageID && last.role == .assistant && !last.isStreaming && last.error == nil
+    }
+
+    @discardableResult
+    func retry(messageID: UUID? = nil) -> Task<Void, Never>? {
+        guard !isBusy else { return nil }
+        if let messageID, !canRetry(messageID: messageID) { return nil }
         if let last = messages.last, last.role == .assistant, last.error != nil {
             messages.removeLast()
         }
-        guard let lastUser = messages.last, lastUser.role == .user else { return }
+        guard let lastUser = messages.last, lastUser.role == .user else { return nil }
         let prompt = lastUser.content
         messages.removeLast()
-        send(prompt)
+        return send(prompt)
+    }
+
+    @discardableResult
+    func regenerate(messageID: UUID) -> Task<Void, Never>? {
+        guard canRegenerate(messageID: messageID) else { return nil }
+        messages.removeLast()
+        guard let lastUser = messages.last, lastUser.role == .user else { return nil }
+        let prompt = lastUser.content
+        messages.removeLast()
+        return send(prompt)
     }
 
     func testConnection(for candidate: AIProviderProfile) async {

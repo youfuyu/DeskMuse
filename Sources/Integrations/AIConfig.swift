@@ -453,35 +453,70 @@ struct AIConfigStore: Sendable {
         try SecureLocalFile.writeAtomic0600(data, to: url)
     }
 
-    func loadHistory() -> [AIMessage] {
+    func loadThreads() -> [AIConversationThread] {
         let sourceURL = FileManager.default.fileExists(atPath: historyURL.path) ? historyURL : legacyHistoryURL
         guard (try? SecureLocalFile.rejectSymlink(sourceURL)) != nil,
-              let data = try? Data(contentsOf: sourceURL),
-              let records = try? JSONDecoder().decode([StoredHistoryMessage].self, from: data) else {
+              let data = try? Data(contentsOf: sourceURL) else {
             return []
         }
-        return records.map {
-            AIMessage(
-                id: $0.id,
-                role: $0.role,
-                content: $0.content,
-                reasoning: $0.reasoning,
-                isStreaming: false,
-                error: $0.error,
-                timestamp: $0.timestamp
-            )
+        if let threads = try? JSONDecoder().decode([StoredThread].self, from: data) {
+            return threads.map { thread in
+                AIConversationThread(
+                    id: thread.id,
+                    title: thread.title,
+                    updatedAt: thread.updatedAt,
+                    messages: thread.messages.map {
+                        AIMessage(
+                            id: $0.id,
+                            role: $0.role,
+                            content: $0.content,
+                            reasoning: $0.reasoning,
+                            isStreaming: false,
+                            error: $0.error,
+                            timestamp: $0.timestamp
+                        )
+                    }
+                )
+            }
         }
+        if let legacyMessages = try? JSONDecoder().decode([StoredHistoryMessage].self, from: data),
+           !legacyMessages.isEmpty {
+            let messages = legacyMessages.map {
+                AIMessage(
+                    id: $0.id,
+                    role: $0.role,
+                    content: $0.content,
+                    reasoning: $0.reasoning,
+                    isStreaming: false,
+                    error: $0.error,
+                    timestamp: $0.timestamp
+                )
+            }
+            return [AIConversationThread(messages: messages)]
+        }
+        return []
     }
 
-    func saveHistory(_ messages: [AIMessage], maxStored: Int = 100) throws {
-        let records = messages.suffix(maxStored).map {
-            StoredHistoryMessage(
-                id: $0.id,
-                role: $0.role,
-                content: $0.content,
-                reasoning: $0.reasoning,
-                error: $0.error,
-                timestamp: $0.timestamp
+    func saveThreads(_ threads: [AIConversationThread], maxThreads: Int = 20, maxMessagesPerThread: Int = 100) throws {
+        let nonEmpty = threads
+            .filter { !$0.messages.isEmpty }
+            .sorted { $0.updatedAt > $1.updatedAt }
+            .prefix(maxThreads)
+        let records = nonEmpty.map { thread in
+            StoredThread(
+                id: thread.id,
+                title: thread.title,
+                updatedAt: thread.updatedAt,
+                messages: thread.messages.suffix(maxMessagesPerThread).map {
+                    StoredHistoryMessage(
+                        id: $0.id,
+                        role: $0.role,
+                        content: $0.content,
+                        reasoning: $0.reasoning,
+                        error: $0.error,
+                        timestamp: $0.timestamp
+                    )
+                }
             )
         }
         let encoder = JSONEncoder()
@@ -536,6 +571,13 @@ struct AIConfigStore: Sendable {
         let persistHistory: Bool?
         let doubleClickOpensChat: Bool?
         let globalHotkeyEnabled: Bool?
+    }
+
+    private struct StoredThread: Codable {
+        let id: UUID
+        let title: String
+        let updatedAt: Date
+        let messages: [StoredHistoryMessage]
     }
 
     private struct StoredHistoryMessage: Codable {

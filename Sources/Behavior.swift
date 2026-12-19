@@ -42,6 +42,8 @@ struct Behavior {
     private(set) var taskPose:Pose?
     private enum Source { case user, result, idle, sleep }
     private var temporary: (pose:Pose, end:Double, source:Source)?
+    private var lastIdlePose: Pose?
+    private var lastClickPose: Pose?
     private(set) var pose = Pose.rest
     var canStroll: Bool { !asleep && taskPose == nil && temporary == nil && pose != .sleeping && pose != .working }
     var speaking: Bool { temporary?.source == .user || temporary?.source == .result }
@@ -66,6 +68,21 @@ struct Behavior {
             }
         }
         update(time)
+    }
+    mutating func pickClickPose() -> Pose {
+        let candidates = expressions.click
+        guard !candidates.isEmpty else { return .greet }
+        let distinct = candidates.filter { $0 != lastClickPose && $0 != pose }
+        let fallback = candidates.filter { $0 != lastClickPose }
+        let chosen = (distinct.isEmpty ? (fallback.isEmpty ? candidates : fallback) : distinct).randomElement() ?? .greet
+        lastClickPose = chosen
+        return chosen
+    }
+    mutating func cancelUserFeedback(at time: Double) {
+        if temporary?.source == .user {
+            temporary = nil
+            update(time)
+        }
     }
     mutating func send(_ event: PetEvent, at time: Double) {
         switch event {
@@ -94,7 +111,10 @@ struct Behavior {
         if time >= sleepAt { temporary = nil; asleep = true; pose = .sleeping; return }
         if random && time >= next {
             let end = time + dwell()
-            temporary = (expressions.idle.randomElement() ?? expressions.base,end,.idle)
+            let pool = expressions.idle.count > 1 ? expressions.idle.filter { $0 != lastIdlePose } : expressions.idle
+            let chosen = pool.randomElement() ?? expressions.base
+            lastIdlePose = chosen
+            temporary = (chosen,end,.idle)
             next = end + idleDelay()
         }
         pose = temporary?.pose ?? expressions.base

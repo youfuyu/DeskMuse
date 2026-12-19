@@ -53,6 +53,8 @@ final class SettingsCenterState: ObservableObject {
     @Published var lines: Bool
     @Published var wander: Bool
     @Published var sleepMinutes: Int
+    @Published var launchAtLogin: Bool
+    @Published var launchNotice: String?
     @Published var hooksEnabled: Bool
     @Published var hookConfig: ClientHookConfig
     @Published var liveRevision: Int = 0
@@ -63,6 +65,7 @@ final class SettingsCenterState: ObservableObject {
     @Published var hookNotice: String?
     @Published var hookError: String?
     @Published var copiedClientKey: String?
+    @Published var expandedSnippetClientIDs: Set<String> = []
     @Published var showLocalTasks = false
 
     let selection: Selection
@@ -75,7 +78,8 @@ final class SettingsCenterState: ObservableObject {
         characterID: String,
         hookConfig: ClientHookConfig,
         prefs: UserDefaults,
-        visible: Bool
+        visible: Bool,
+        launchAtLogin: Bool
     ) {
         self.selectedTab = tab
         self.selection = Selection(expressions)
@@ -95,6 +99,7 @@ final class SettingsCenterState: ObservableObject {
         self.lines = prefs.bool(forKey: "lines")
         self.wander = prefs.bool(forKey: "wander")
         self.sleepMinutes = prefs.integer(forKey: "sleep")
+        self.launchAtLogin = launchAtLogin
         self.hooksEnabled = prefs.bool(forKey: "codexEnabled")
         self.hookConfig = hookConfig
     }
@@ -104,6 +109,7 @@ struct SettingsActions {
     let setBoolPref: (String, Bool) -> Void
     let setSize: (Int) -> Void
     let setSleepMinutes: (Int) -> Void
+    let setLaunchAtLogin: (Bool) -> String?
     let toggleVisible: () -> Void
     let goHome: () -> Void
     let triggerStroll: () -> Void
@@ -118,7 +124,7 @@ struct SettingsActions {
     let simulateClientHook: (String) -> Void
     let clientStatus: (String) -> String
     let channelSummary: () -> String
-    let helperPath: () -> String
+    let helperPath: (String) -> String
     let taskProfiles: () -> [(id: String, name: String)]
     let runningLocalTask: (String) -> String?
     let sendLocalTaskEvent: (TaskEvent) -> Void
@@ -209,11 +215,6 @@ struct SettingsCenterView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(SettingsTheme.green)
-
-                Button("关闭设置") {
-                    actions.close()
-                }
-                .frame(maxWidth: .infinity)
             }
             .padding(14)
         }
@@ -361,7 +362,24 @@ private struct GeneralBehaviorTab: View {
                         }
                     }
 
-                    card("快捷唤起") {
+                    card("启动与快捷唤起") {
+                        Toggle(
+                            "登录 macOS 时自动启动 DeskMuse",
+                            isOn: Binding(
+                                get: { state.launchAtLogin },
+                                set: { enabled in
+                                    let message = actions.setLaunchAtLogin(enabled)
+                                    state.launchNotice = message
+                                    state.launchAtLogin = message == nil ? enabled : state.launchAtLogin
+                                }
+                            )
+                        )
+                        if let notice = state.launchNotice {
+                            Text(notice)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Divider()
                         Toggle(
                             "双击桌宠快速打开 AI 对话",
                             isOn: Binding(
@@ -416,7 +434,7 @@ private struct ClientHooksTab: View {
     var body: some View {
         let _ = state.liveRevision
         let tasks = actions.taskProfiles()
-        let helper = actions.helperPath()
+        let defaultHelper = actions.helperPath("antigravity")
 
         VStack(spacing: 0) {
             tabHeader(
@@ -453,7 +471,7 @@ private struct ClientHooksTab: View {
                             .disabled(!state.hooksEnabled)
                         }
 
-                        Text("辅助程序：\(helper)")
+                        Text("辅助程序：\(defaultHelper)（兼容 DeskMuseCodex）")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
@@ -506,7 +524,7 @@ private struct ClientHooksTab: View {
                     }
 
                     ForEach(state.hookConfig.clients) { client in
-                        clientCard(client, tasks: tasks, helperPath: helper)
+                        clientCard(client, tasks: tasks, helperPath: actions.helperPath(client.id))
                     }
 
                     card("本地任务演示与任务目录") {
@@ -563,9 +581,10 @@ private struct ClientHooksTab: View {
     ) -> some View {
         let binding = state.hookConfig.binding(characterID: catalog.info.id, clientID: client.id)
         let hookCmd = client.hookCommand(helperPath: helperPath)
-        let emitCmd = client.emitCommand(helperPath: helperPath)
+        let snippet = client.configSnippet(helperPath: helperPath)
         let hookKey = "hook:\(client.id)"
-        let emitKey = "emit:\(client.id)"
+        let snippetKey = "snippet:\(client.id)"
+        let snippetExpanded = state.expandedSnippetClientIDs.contains(client.id)
 
         return card {
             VStack(alignment: .leading, spacing: 8) {
@@ -650,15 +669,45 @@ private struct ClientHooksTab: View {
                     .controlSize(.small)
                     .disabled(!state.hooksEnabled || !binding.enabled)
 
-                    Button(state.copiedClientKey == hookKey ? "已复制 Hook" : "复制 Hook 命令") {
+                    Button(state.copiedClientKey == hookKey ? "已复制命令" : "复制 Hook 命令") {
                         copyCommand(hookCmd, key: hookKey)
                     }
                     .controlSize(.small)
 
-                    Button(state.copiedClientKey == emitKey ? "已复制 Emit" : "复制 Emit 示例") {
-                        copyCommand(emitCmd, key: emitKey)
+                    Button(snippetExpanded ? "收起示例" : "配置示例") {
+                        if snippetExpanded {
+                            state.expandedSnippetClientIDs.remove(client.id)
+                        } else {
+                            state.expandedSnippetClientIDs.insert(client.id)
+                        }
                     }
                     .controlSize(.small)
+                }
+
+                if snippetExpanded {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(snippet.pathHint)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button(state.copiedClientKey == snippetKey ? "已复制配置" : "复制完整配置") {
+                                copyCommand(snippet.content, key: snippetKey)
+                            }
+                            .buttonStyle(.link)
+                            .font(.caption2)
+                        }
+                        ScrollView(.horizontal, showsIndicators: true) {
+                            Text(snippet.content)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .background(SettingsTheme.background, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(SettingsTheme.green.opacity(0.14), lineWidth: 1))
+                    }
+                    .padding(.top, 2)
                 }
             }
         }
@@ -911,6 +960,12 @@ extension App {
             setSleepMinutes: { [weak self] minutes in
                 self?.setSleepTimeout(minutes)
             },
+            setLaunchAtLogin: { [weak self] enabled in
+                guard let self else { return nil }
+                let msg = self.setLaunchAtLogin(enabled)
+                self.settingsState?.launchAtLogin = self.launchAtLoginEnabled
+                return msg
+            },
             toggleVisible: { [weak self] in
                 self?.togglePetVisibility()
             },
@@ -955,8 +1010,9 @@ extension App {
             channelSummary: { [weak self] in
                 self?.codex.summary ?? "已关闭"
             },
-            helperPath: {
-                Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/DeskMuseCodex").path
+            helperPath: { clientID in
+                let name = clientID == "codex" ? "DeskMuseCodex" : "DeskMuseHook"
+                return Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(name)").path
             },
             taskProfiles: { [weak self] in
                 guard let self else { return [] }
@@ -1027,7 +1083,8 @@ extension App {
             characterID: catalog.info.id,
             hookConfig: hookConfig,
             prefs: prefs,
-            visible: visible
+            visible: visible,
+            launchAtLogin: launchAtLoginEnabled
         )
         settingsState = state
         let content = settingsCenterContent(state: state)
@@ -1065,7 +1122,8 @@ extension App {
             characterID: catalog.info.id,
             hookConfig: hookConfig,
             prefs: prefs,
-            visible: visible
+            visible: visible,
+            launchAtLogin: launchAtLoginEnabled
         )
         settingsState = state
         window.contentView = NSHostingView(rootView: settingsCenterContent(state: state))
@@ -1088,6 +1146,7 @@ extension App {
         state.lines = prefs.bool(forKey: "lines")
         state.wander = prefs.bool(forKey: "wander")
         state.sleepMinutes = prefs.integer(forKey: "sleep")
+        state.launchAtLogin = launchAtLoginEnabled
         state.hooksEnabled = prefs.bool(forKey: "codexEnabled")
         state.hookConfig = hookConfig
         state.aiState.draft = aiSession.config

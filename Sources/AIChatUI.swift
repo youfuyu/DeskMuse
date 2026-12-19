@@ -107,14 +107,56 @@ struct AIChatView: View {
             .frame(maxWidth: 185)
             .help("快速切换 AI 服务商或模型")
 
-            Button {
-                session.clearHistory()
+            Menu {
+                Button {
+                    session.newThread()
+                } label: {
+                    Label("新建对话", systemImage: "square.and.pencil")
+                }
+                if !session.threads.isEmpty {
+                    Divider()
+                    Section("最近会话") {
+                        ForEach(session.threads) { thread in
+                            Button {
+                                session.selectThread(thread.id)
+                            } label: {
+                                HStack {
+                                    Text(thread.title)
+                                    if thread.id == session.activeThreadID {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if session.threads.count > 1 {
+                    Divider()
+                    Button("删除当前会话", role: .destructive) {
+                        session.deleteThread(session.activeThreadID)
+                    }
+                }
+                if !session.messages.isEmpty || session.threads.count > 1 {
+                    Button("清空全部会话", role: .destructive) {
+                        session.clearHistory()
+                    }
+                }
             } label: {
-                Image(systemName: "trash")
+                Image(systemName: "clock.arrow.circlepath")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("切换或管理会话")
+
+            Button {
+                session.newThread()
+            } label: {
+                Image(systemName: "square.and.pencil")
             }
             .buttonStyle(.borderless)
             .disabled(session.messages.isEmpty && !session.isBusy)
-            .help("清空当前对话")
+            .help("新建对话")
 
             Button {
                 openSettings()
@@ -183,6 +225,7 @@ struct AIChatView: View {
                                 AIBubbleRow(
                                     message: message,
                                     canRetry: session.canRetry(messageID: message.id),
+                                    canRegenerate: session.canRegenerate(messageID: message.id),
                                     showReasoning: Binding(
                                         get: { session.expandedReasoningIDs.contains(message.id) },
                                         set: { open in
@@ -207,7 +250,8 @@ struct AIChatView: View {
                                             if session.copiedCodeBlockKey == key { session.copiedCodeBlockKey = nil }
                                         }
                                     },
-                                    onRetry: { session.retry(messageID: message.id) }
+                                    onRetry: { session.retry(messageID: message.id) },
+                                    onRegenerate: { session.regenerate(messageID: message.id) }
                                 )
                                 .id(message.id)
                             }
@@ -352,16 +396,28 @@ struct AIChatView: View {
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 10) {
-            TextField("输入消息，按 Enter 发送（Shift+Enter 换行）…", text: $session.draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...5)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(AIChatTheme.green.opacity(0.22), lineWidth: 1))
-                .onSubmit {
-                    if !session.isBusy { session.send() }
+            ZStack(alignment: .topLeading) {
+                AIComposerInput(
+                    text: $session.draft,
+                    focusTrigger: session.focusTrigger,
+                    isDisabled: session.isBusy,
+                    onSubmit: {
+                        if !session.isBusy { session.send() }
+                    }
+                )
+                .frame(height: composerHeight)
+
+                if session.draft.isEmpty {
+                    Text("输入消息，按 Enter 发送（Shift+Enter 换行）…")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(.secondary.opacity(0.75))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .allowsHitTesting(false)
                 }
+            }
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(AIChatTheme.green.opacity(0.22), lineWidth: 1))
 
             if session.isBusy {
                 Button {
@@ -387,6 +443,108 @@ struct AIChatView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
+    }
+
+    private var composerHeight: CGFloat {
+        let lines = max(1, session.draft.components(separatedBy: .newlines).count)
+        let extraWraps = max(0, session.draft.count / 36)
+        let estimated = CGFloat(min(5, max(lines, 1 + extraWraps))) * 19 + 17
+        return min(112, max(36, estimated))
+    }
+}
+
+/// Native NSTextView composer: auto-focus on open and IME-safe Enter handling.
+private final class ComposerNSTextView: NSTextView {
+    var onSubmit: (() -> Void)?
+
+    override func doCommand(by selector: Selector) {
+        if selector == #selector(insertNewline(_:)) {
+            if hasMarkedText() {
+                super.doCommand(by: selector)
+                return
+            }
+            let flags = NSApp.currentEvent?.modifierFlags ?? []
+            if flags.contains(.shift) || flags.contains(.option) {
+                insertNewlineIgnoringFieldEditor(nil)
+            } else {
+                onSubmit?()
+            }
+            return
+        }
+        super.doCommand(by: selector)
+    }
+}
+
+private struct AIComposerInput: NSViewRepresentable {
+    @Binding var text: String
+    let focusTrigger: Int
+    let isDisabled: Bool
+    let onSubmit: () -> Void
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: AIComposerInput
+        var lastFocusTrigger: Int = -1
+        weak var textView: ComposerNSTextView?
+
+        init(_ parent: AIComposerInput) {
+            self.parent = parent
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = notification.object as? NSTextView else { return }
+            if parent.text != tv.string {
+                parent.text = tv.string
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+
+        let tv = ComposerNSTextView()
+        tv.delegate = context.coordinator
+        tv.drawsBackground = false
+        tv.isRichText = false
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.allowsUndo = true
+        tv.font = .systemFont(ofSize: 13.5)
+        tv.textColor = NSColor(red: 0.12, green: 0.16, blue: 0.13, alpha: 1)
+        tv.insertionPointColor = NSColor(red: 0.24, green: 0.41, blue: 0.31, alpha: 1)
+        tv.textContainerInset = NSSize(width: 8, height: 8)
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.autoresizingMask = [.width]
+        tv.textContainer?.widthTracksTextView = true
+        tv.string = text
+        tv.onSubmit = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onSubmit()
+        }
+
+        scroll.documentView = tv
+        context.coordinator.textView = tv
+        return scroll
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let tv = context.coordinator.textView else { return }
+        if tv.string != text && !tv.hasMarkedText() {
+            tv.string = text
+        }
+        tv.isEditable = !isDisabled
+        if context.coordinator.lastFocusTrigger != focusTrigger {
+            context.coordinator.lastFocusTrigger = focusTrigger
+            DispatchQueue.main.async {
+                tv.window?.makeFirstResponder(tv)
+            }
+        }
     }
 }
 
@@ -473,12 +631,14 @@ private struct AIMarkdownContent: View {
 private struct AIBubbleRow: View {
     let message: AIMessage
     let canRetry: Bool
+    let canRegenerate: Bool
     let showReasoning: Binding<Bool>
     let copied: Bool
     let copiedCodeKey: String?
     let onCopy: () -> Void
     let onCopyCode: (String, String) -> Void
     let onRetry: () -> Void
+    let onRegenerate: () -> Void
 
     var body: some View {
         HStack(alignment: .top) {
@@ -542,8 +702,16 @@ private struct AIBubbleRow: View {
                     }
 
                     if !message.isStreaming && !message.content.isEmpty {
-                        HStack {
+                        HStack(spacing: 12) {
                             Spacer()
+                            if canRegenerate {
+                                Button(action: onRegenerate) {
+                                    Label("重新生成", systemImage: "arrow.clockwise")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
                             Button(action: onCopy) {
                                 Label(copied ? "已复制" : "复制全文", systemImage: copied ? "checkmark" : "doc.on.doc")
                                     .font(.caption2)
@@ -1059,6 +1227,7 @@ extension App {
         if let window = chatWindow, window.isVisible {
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
+            aiSession.requestComposerFocus()
             return
         }
         let avatar = catalog.pictures[.greet] ?? catalog.pictures[catalog.fallback]
@@ -1087,6 +1256,7 @@ extension App {
         chatWindow = window
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        aiSession.requestComposerFocus()
     }
 
     func openAISettings() {

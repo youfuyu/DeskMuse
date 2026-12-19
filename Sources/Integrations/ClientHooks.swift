@@ -47,6 +47,72 @@ struct ClientHookProfile: Codable, Equatable, Identifiable, Sendable {
         return "\(quoted) emit --client \(id) --phase \(phase) --session demo --turn 1"
     }
 
+    func configSnippet(helperPath: String) -> (pathHint: String, content: String) {
+        let command = hookCommand(helperPath: helperPath)
+        let escaped = command
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        switch id {
+        case "codex":
+            return (
+                "~/.codex/hooks.json（也可在项目目录运行 scripts/codex-hooks install）",
+                """
+                {
+                  "hooks": {
+                    "PreModelRequest": [{ "hooks": [{ "type": "command", "command": "\(escaped)", "timeout": 2 }] }],
+                    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "\(escaped)", "timeout": 2 }] }],
+                    "PostModelRequest": [{ "hooks": [{ "type": "command", "command": "\(escaped)", "timeout": 2 }] }],
+                    "Stop": [{ "hooks": [{ "type": "command", "command": "\(escaped)", "timeout": 2 }] }],
+                    "Interrupt": [{ "hooks": [{ "type": "command", "command": "\(escaped)", "timeout": 2 }] }],
+                    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "\(escaped)", "timeout": 2 }] }]
+                  }
+                }
+                """
+            )
+        case "claude-code":
+            return (
+                "~/.claude/settings.json 的 hooks 字段",
+                """
+                {
+                  "hooks": {
+                    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\(escaped)" }] }],
+                    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "\(escaped)" }] }],
+                    "Stop": [{ "hooks": [{ "type": "command", "command": "\(escaped)" }] }],
+                    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "\(escaped)" }] }]
+                  }
+                }
+                """
+            )
+        case "antigravity":
+            let q = shellQuote(helperPath)
+            return (
+                "Antigravity Hook / 脚本接入（支持 hook JSON 或 emit 阶段上报）",
+                """
+                # 方式 1：Hook 标准输入 JSON
+                \(command)
+
+                # 方式 2：直接按阶段上报（思考 → 执行 → 完成）
+                \(q) emit --client antigravity --phase thinking --session "$SESSION_ID" --turn "$TURN_ID"
+                \(q) emit --client antigravity --phase working  --session "$SESSION_ID" --turn "$TURN_ID"
+                \(q) emit --client antigravity --phase completed --session "$SESSION_ID" --turn "$TURN_ID"
+                """
+            )
+        default:
+            let q = shellQuote(helperPath)
+            return (
+                "客户端 Hook JSON 或命令行脚本示例",
+                """
+                # Hook 接入（stdin 传入含 session_id / hook_event_name 或 phase 的 JSON）
+                \(command)
+
+                # 或直接触发阶段事件（thinking / working / completed / failed / interrupted / session_end）
+                \(q) emit --client \(id) --phase working --session demo --turn 1
+                \(q) emit --client \(id) --phase completed --session demo --turn 1
+                """
+            )
+        }
+    }
+
     private func shellQuote(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }

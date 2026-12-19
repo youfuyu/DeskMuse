@@ -121,6 +121,11 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
     var trimmed = reloaded
     trimmed.removeCustomClient(id: "windsurf")
     #expect(!trimmed.clients.contains { $0.id == "windsurf" })
+
+    for client in ClientHookProfile.builtIn {
+        let snippet = client.configSnippet(helperPath: "/Applications/DeskMuse.app/Contents/Helpers/DeskMuseHook")
+        #expect(!snippet.pathHint.isEmpty && !snippet.content.isEmpty)
+    }
 }
 
 @MainActor @Test func multiClientRoutingRespectsPerCharacterBindings() throws {

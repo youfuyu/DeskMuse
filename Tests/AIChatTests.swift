@@ -347,3 +347,44 @@ private struct MockAITransport: AITransport {
     await cancelTask.value
     #expect(!slow.isBusy && center.engine.runs.isEmpty && model.taskPose == nil)
 }
+
+@MainActor @Test func aiSessionMultiThreadsRegenerateAndPersistence() async throws {
+    let fm = FileManager.default
+    let home = fm.temporaryDirectory.appendingPathComponent("deskmuse-threads-\(UUID().uuidString)")
+    defer { try? fm.removeItem(at: home) }
+
+    var provider = AIProviderTemplate.openai.makeProfile()
+    provider.apiKey = "sk-thread-test"
+    let store = AIConfigStore(home: home)
+    try store.save(AIChatConfig(activeProviderID: provider.id, providers: [provider], persistHistory: true))
+
+    let transport = MockAITransport(chunks: [AIChunk(content: "这是回复内容")])
+    let session = AIChatSession(store: store, taskSource: AIChatTaskSource(), transport: transport)
+
+    let firstThreadID = session.activeThreadID
+    let t1 = try #require(session.send("第一个话题问题"))
+    await t1.value
+    #expect(session.threads.first(where: { $0.id == firstThreadID })?.title == "第一个话题问题")
+    let assistantID = try #require(session.messages.last?.id)
+    #expect(session.canRegenerate(messageID: assistantID))
+
+    let regen = try #require(session.regenerate(messageID: assistantID))
+    await regen.value
+    #expect(session.messages.count == 2 && session.messages[1].content == "这是回复内容")
+
+    session.newThread()
+    let secondThreadID = session.activeThreadID
+    #expect(secondThreadID != firstThreadID && session.messages.isEmpty)
+    let t2 = try #require(session.send("第二个话题"))
+    await t2.value
+    #expect(session.threads.count == 2)
+
+    session.selectThread(firstThreadID)
+    #expect(session.messages.first?.content == "第一个话题问题")
+
+    let reloaded = AIChatSession(store: store, taskSource: AIChatTaskSource(), transport: transport)
+    #expect(reloaded.threads.count == 2)
+
+    session.deleteThread(firstThreadID)
+    #expect(session.threads.count == 1 && session.activeThreadID == secondThreadID)
+}
