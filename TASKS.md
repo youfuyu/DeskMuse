@@ -1,6 +1,6 @@
 # DeskMuse 任务与事件源
 
-桌宠把任务类型、运行实例和事件来源分开。一个来源可以同时运行多个“工作”任务，不同来源也可使用相同的运行 ID。内置“工作”和“调研”都在叶子菜单的「本地任务演示」里。手动演示只改变桌宠的状态，不会请求模型执行工作。
+桌宠把任务类型、运行实例和事件来源分开。一个来源可以同时运行多个“工作”任务，不同来源也可使用相同的运行 ID。内置“工作”“调研”和“AI 对话”都在叶子菜单的「本地任务演示」里。手动演示只改变桌宠的状态，不会请求模型执行工作。
 
 ## 新增任务
 
@@ -79,4 +79,4 @@ import DeskMuseTasks
 - 重复状态、未知运行的结束事件、类型不符的更新会被忽略。最近 256 个已结束的运行标识只在内存中用于过滤重复开始通知，来源断开后清除对应记录。应用不持久化进行中的任务。
 - [离线样例](Examples/tasks.jsonl) 每行一个 JSON 对象，额外写出 `source` 用于模拟多个适配器。回放命令会打印各步是否接受、活动数量、前台实例和表情。它不会操控已启动的应用，不模拟反馈超时、用户点击或个人设置。
 
-当前没有接入外部 AI 服务，没有后台监听端口，也不读取其他应用数据。
+当前内置三个任务来源：[LocalTaskSource](Sources/Integrations/LocalTaskSource.swift)（菜单栏本地演示）、[CodexTaskSource](Sources/Integrations/CodexTaskSource.swift)（通过本机用户级 Mach IPC 接收 `DeskMuseCodex` 转发的 Codex CLI 脱敏阶段事件）以及 [DeepSeekTaskSource](Sources/Integrations/DeepSeekClient.swift)（在用户主动发送 DeepSeek 对话时驱动 `chat` 任务的思考、输出、完成与出错状态）。无后台公网监听端口，也不读取其他应用私有数据。

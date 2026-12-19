@@ -84,9 +84,28 @@ final class PetView: NSView {
     }
 
     var settings: () -> Void = {}
-    override func rightMouseDown(with event:NSEvent) { settings() }
+    var openChat: () -> Void = {}
+    var openDeepSeekSettings: () -> Void = {}
+    override func rightMouseDown(with event:NSEvent) {
+        let menu = NSMenu()
+        let chat = NSMenuItem(title: "DeepSeek 对话…", action: #selector(triggerChat), keyEquivalent: "")
+        chat.target = self
+        menu.addItem(chat)
+        let aiSettings = NSMenuItem(title: "DeepSeek 设置…", action: #selector(triggerDeepSeekSettings), keyEquivalent: "")
+        aiSettings.target = self
+        menu.addItem(aiSettings)
+        menu.addItem(.separator())
+        let expr = NSMenuItem(title: "表情设置…", action: #selector(triggerSettings), keyEquivalent: "")
+        expr.target = self
+        menu.addItem(expr)
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+    @objc private func triggerChat() { openChat() }
+    @objc private func triggerDeepSeekSettings() { openDeepSeekSettings() }
+    @objc private func triggerSettings() { settings() }
     var begin: () -> Void = {}
     var finish: (Bool) -> Void = {_ in}
+    var doubleClick: (() -> Void)?
     private var start = CGPoint.zero, origin = CGPoint.zero
     private var dragged = false
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -103,7 +122,13 @@ final class PetView: NSView {
         dragged = true
         window?.setFrameOrigin(CGPoint(x:origin.x+dx,y:origin.y+dy))
     }
-    override func mouseUp(with event: NSEvent) { finish(dragged) }
+    override func mouseUp(with event: NSEvent) {
+        if !dragged, event.clickCount == 2, let doubleClick {
+            doubleClick()
+            return
+        }
+        finish(dragged)
+    }
     func breathe(_ active: Bool) {
         guard active else { layer?.removeAnimation(forKey:"breath"); return }
         guard layer?.animation(forKey:"breath") == nil else { return }

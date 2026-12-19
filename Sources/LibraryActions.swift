@@ -12,8 +12,12 @@ extension App {
         prefs.set(next.info.id,forKey:"activeCharacter")
         status.button?.toolTip = "DeskMuse · "+next.info.name
         reset()
+        syncDeepSeekCharacterContext()
         if let window = settingsWindow, window.isVisible {
             window.contentView = NSHostingView(rootView:settingsContent())
+        }
+        if chatWindow?.isVisible == true || deepSeekSettingsWindow?.isVisible == true {
+            refreshChatWindowChrome()
         }
     }
 

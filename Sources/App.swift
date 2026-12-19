@@ -17,10 +17,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ? UserDefaults(suiteName:"local.deskmuse.DeskMuse.verify")! : UserDefaults.standard
     let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
     var settingsWindow: NSWindow?
+    var chatWindow: NSWindow?
+    var deepSeekSettingsWindow: NSWindow?
+    var deepSeekSettingsState: DeepSeekSettingsState?
     var catalog: Catalog!
     var model = Behavior()
     let taskCenter = TaskCenter()
     let localTasks = LocalTaskSource()
+    let deepSeekTasks = DeepSeekTaskSource()
+    lazy var deepSeekSession = DeepSeekSession(store: DeepSeekStore(home: store.home), taskSource: deepSeekTasks)
+    let globalHotkey = GlobalHotkey()
+    var pendingChatOutcome: ChatReplyOutcome?
+    var customBubbleLine: String?
     let codex = CodexTaskSource(portName:CommandLine.arguments.contains("--verify")
         ? CodexPort.name+".verify."+String(ProcessInfo.processInfo.processIdentifier) : CodexPort.name)
     var taskLibrary = TaskLibrary()
@@ -87,11 +95,24 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         prefs.register(defaults:["blink":true,"accent":true,"typing":true,"dream":true,"gesture":true])
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(accessibilityChanged),
             name:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil)
+        installEditShortcuts()
         let container = NSView()
         panel.contentView = container
         container.addSubview(view)
         view.wantsLayer = true
         view.settings = { [weak self] in self?.openSettings() }
+        view.openChat = { [weak self] in self?.openDeepSeekChat() }
+        view.openDeepSeekSettings = { [weak self] in self?.openDeepSeekSettings() }
+        view.doubleClick = { [weak self] in
+            guard let self else { return }
+            self.held = false
+            if self.deepSeekSession.config.doubleClickOpensChat {
+                self.render()
+                self.openDeepSeekChat()
+            } else {
+                self.show(self.model.asleep ? .greet : (self.model.expressions.click.randomElement() ?? .greet))
+            }
+        }
         view.begin = { [unowned self] in
             held = true
             render()
@@ -136,6 +157,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         prefs.set(NSStringFromPoint(origin),forKey:"origin")
     }
     func reset() {
+        customBubbleLine = nil
         model.expressions = catalog.choices(prefs)
         taskMapping = taskLibrary.mapping(for:catalog)
         model.random = prefs.bool(forKey:"idle")
@@ -144,8 +166,33 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         render(restart:true)
     }
     func show(_ p:Pose) {
+        customBubbleLine = nil
         model.send(.userInteraction(p),at:now)
         render(restart:true)
+    }
+    private func installEditShortcuts() {
+        let mainMenu = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(withTitle: "退出 DeskMuse", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        mainMenu.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = NSMenuItem(title: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redo)
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        mainMenu.addItem(editItem)
+        NSApp.mainMenu = mainMenu
     }
     func startTrip(_ kind:Trip, automatic:Bool = false) {
         guard catalog.travel, mayMove, let screen = panel.screen?.visibleFrame,
@@ -205,9 +252,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.setBody(bodyEnabled ? visual : nil,using:animation)
         view.breathe(active && !reduceMotion && model.pose != .sleeping && view.loopPose == nil)
         refreshMotion(restart:restart)
+        if !model.speaking { customBubbleLine = nil }
         guard active else { return }
-        if model.speaking && !style.line.isEmpty && prefs.bool(forKey:"lines") {
-            label.stringValue = style.line
+        let bubbleText = customBubbleLine ?? style.line
+        if model.speaking && !bubbleText.isEmpty && prefs.bool(forKey:"lines") {
+            label.stringValue = bubbleText
             label.sizeToFit()
             let w = ceil(label.frame.width)+26
             label.setFrameOrigin(.init(x:13,y:8))

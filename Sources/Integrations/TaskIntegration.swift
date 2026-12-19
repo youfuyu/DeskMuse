@@ -14,16 +14,66 @@ extension App {
         }
     }
 
+    func syncDeepSeekCharacterContext() {
+        deepSeekSession.activeCharacterID = catalog.info.id
+        deepSeekSession.availablePoses = Set(catalog.poses)
+    }
+
+    func syncGlobalHotkey() {
+        guard !CommandLine.arguments.contains("--verify") else {
+            globalHotkey.unregister()
+            return
+        }
+        if deepSeekSession.config.globalHotkeyEnabled {
+            globalHotkey.register { [weak self] in
+                self?.toggleDeepSeekChat()
+            }
+        } else {
+            globalHotkey.unregister()
+        }
+    }
+
     func connectTaskSources() {
         taskCenter.onChange = { [weak self] update in
             guard let self else { return }
+            let chatOutcome: ChatReplyOutcome?
+            if update.result == .success("chat") {
+                chatOutcome = self.pendingChatOutcome
+                self.pendingChatOutcome = nil
+            } else {
+                if update.foreground != nil || update.result != nil {
+                    self.pendingChatOutcome = nil
+                }
+                if update.result != nil {
+                    self.customBubbleLine = nil
+                }
+                chatOutcome = nil
+            }
             // Background events must not interrupt the foreground animation.
             if let active = self.taskMapping.active(update.foreground), active == self.model.taskPose { return }
             let wasSpeaking = self.model.speaking
-            self.taskMapping.present(update,on:&self.model,at:self.now)
+            let resultPose: Pose?
+            if let chatOutcome {
+                if !wasSpeaking { self.customBubbleLine = chatOutcome.snippet }
+                resultPose = chatOutcome.emotion.map { self.catalog.resolve($0) } ?? self.taskMapping.feedback(update.result)
+            } else {
+                resultPose = self.taskMapping.feedback(update.result)
+            }
+            self.model.presentTask(self.taskMapping.active(update.foreground), result: resultPose, at: self.now)
             self.render(restart:self.model.speaking && !wasSpeaking)
         }
         taskCenter.connect(localTasks)
+        taskCenter.connect(deepSeekTasks)
+        syncDeepSeekCharacterContext()
+        deepSeekSession.onReplyFinished = { [weak self] outcome in
+            self?.pendingChatOutcome = outcome
+        }
+        deepSeekSession.onConfigChanged = { [weak self] updated in
+            guard let self else { return }
+            self.syncGlobalHotkey()
+            self.syncSettingsStateIfOpen(with: updated)
+        }
+        syncGlobalHotkey()
         codex.displayStatus = { [weak self] in
             guard let self else { return [:] }
             return ["pose":self.catalog.resolve(self.model.pose).rawValue,
@@ -40,6 +90,7 @@ extension App {
     }
 
     func applicationWillTerminate(_ notification:Notification) {
+        globalHotkey.unregister()
         taskCenter.onChange = nil
         taskCenter.stop()
     }
