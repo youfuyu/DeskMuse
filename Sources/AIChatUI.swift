@@ -56,11 +56,15 @@ struct AIChatView: View {
                     .foregroundStyle(AIChatTheme.green)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(characterName) · \(session.activeProvider.name)")
+                Text(characterName)
                     .font(.headline)
-                Text(headerSubtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let subtitle = headerSubtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             Spacer()
             Menu {
@@ -124,12 +128,15 @@ struct AIChatView: View {
         .padding(.vertical, 12)
     }
 
-    private var headerSubtitle: String {
-        if session.isBusy { return "思考与回复中…" }
-        let provider = session.activeProvider
-        guard provider.isReady else { return "未配置 \(provider.name) API Key" }
-        let suffix = session.config.globalHotkeyEnabled ? " · ⌥⇧D 唤起" : ""
-        return "\(provider.apiProtocol.displayName) · \(provider.model)\(suffix)"
+    private var headerSubtitle: String? {
+        if session.isBusy {
+            let hasContent = session.messages.last.map { !$0.content.isEmpty } ?? false
+            return hasContent ? "回复中…" : "思考中…"
+        }
+        if !session.activeProvider.isReady {
+            return "未配置模型密钥"
+        }
+        return nil
     }
 
     private var missingKeyBanner: some View {
@@ -279,11 +286,11 @@ struct AIChatView: View {
             }
             Text("和 \(characterName) 聊点什么？")
                 .font(.title3.bold())
-            Text("当前使用 \(session.activeProvider.name)（\(session.activeProvider.model)），提问时桌宠会自动联动思考、打字与完成表情。")
+            Text("提问时桌宠会自动联动思考、打字与完成表情。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 360)
+                .frame(maxWidth: 340)
 
             VStack(spacing: 8) {
                 ForEach(quickPrompts, id: \.self) { prompt in
@@ -310,13 +317,13 @@ struct AIChatView: View {
 
             Text(
                 session.config.persistHistory
-                    ? "仅在发送消息时向 \(session.activeProvider.normalizedBaseURL) 发送请求；本地对话记录已开启（0600 权限保存）。"
-                    : "仅在发送消息时向 \(session.activeProvider.normalizedBaseURL) 发送请求；历史记录仅保留在本次运行内存中。"
+                    ? "仅在发送时请求已配置接口 · 已开启本地 0600 记录保存"
+                    : "仅在发送时请求已配置接口 · 记录仅保存在本次内存中"
             )
             .font(.caption)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
-            .frame(maxWidth: 360)
+            .frame(maxWidth: 340)
             .padding(.top, 4)
             Spacer(minLength: 20)
         }
