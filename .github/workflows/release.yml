@@ -30,9 +30,6 @@ permissions:
 jobs:
   build-and-release:
     runs-on: macos-15
-    env:
-      KEYCHAIN_PATH: ${{ runner.temp }}/deskmuse-signing.keychain-db
-      RELEASE_DIR: ${{ runner.temp }}/deskmuse-release
 
     steps:
       - name: Checkout repository
@@ -57,6 +54,8 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "arch=${ARCH}" >> "$GITHUB_OUTPUT"
+          echo "KEYCHAIN_PATH=${RUNNER_TEMP}/deskmuse-signing.keychain-db" >> "$GITHUB_ENV"
+          echo "RELEASE_DIR=${RUNNER_TEMP}/deskmuse-release" >> "$GITHUB_ENV"
           echo "Resolved version=${VERSION}, tag=${TAG}, arch=${ARCH}"
 
       - name: Import Apple Developer ID certificate (optional)
@@ -85,7 +84,7 @@ jobs:
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Build, test, and package DeskMuse (.dmg + .zip)
-        shell: zsh
+        shell: bash
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -105,7 +104,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: DeskMuse-${{ steps.meta.outputs.version }}-macos-${{ steps.meta.outputs.arch }}
-          path: ${{ env.RELEASE_DIR }}/*
+          path: ${{ runner.temp }}/deskmuse-release/*
           retention-days: 14
 
       - name: Publish GitHub Release
