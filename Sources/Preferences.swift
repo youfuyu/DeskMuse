@@ -12,9 +12,6 @@ extension UserDefaults {
             for key in keys where object(forKey:key) == nil {
                 if let value = previous[key] { set(value,forKey:key) }
             }
-            if object(forKey:"hooksEnabled") == nil, let legacyHooks = previous["codexEnabled"] {
-                set(legacyHooks,forKey:"hooksEnabled")
-            }
             for (key, value) in previous where key.hasPrefix("character.") && object(forKey:key) == nil {
                 set(value,forKey:key)
             }

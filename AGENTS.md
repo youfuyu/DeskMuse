@@ -49,5 +49,5 @@
 - 个人任务位于 `~/Library/Application Support/DeskMuse/Tasks/`。工具检查项目任务，应用另加载个人任务。保留本机个人配置。
 - 节拍和优先级在 `Motion.swift`，图层与帧缓存归 `Rendering.swift`，路线在 `Travel.swift`。共用 App 的调度器。
 - 设置外壳、通用外观与表情面板在 `Sources/Settings.swift`，客户端钩子界面在 `Sources/ClientHooksUI.swift`，AI 对话窗在 `Sources/AIChatUI.swift`，AI 模型设置在 `Sources/AISettingsUI.swift`；角色库操作和菜单分别在 `Sources/LibraryActions.swift`、`Sources/Menu.swift`。
-- AI 服务商配置、协议适配与支持工具在 `Sources/Integrations/AIConfig.swift`、`AIChatClient.swift`、`AIChatSupport.swift`，多客户端钩子桥接库与辅助工具在 `HookBridge/`、`HookHelper/`，应用侧接入与一键写入在 `Sources/Integrations/ClientHooks.swift`、`ClientHookSource.swift` 及命令行 `scripts/hooks`（`scripts/codex-hooks` 为兼容封装）。应用图标源文件在 `Assets/AppIcon.png`，由 `scripts/icon` 生成 `.icns`。
+- AI 服务商配置、协议适配与支持工具在 `Sources/Integrations/AIConfig.swift`、`AIChatClient.swift`、`AIChatSupport.swift`，多客户端钩子桥接库与辅助工具在 `HookBridge/`、`HookHelper/`，应用侧接入与一键写入在 `Sources/Integrations/ClientHooks.swift`、`ClientHookSource.swift` 及命令行 `scripts/hooks`。应用图标源文件在 `Assets/AppIcon.png`，由 `scripts/icon` 生成 `.icns`。
 - 自检在 `Sources/Verification.swift`。跨角色测试看 `Tests/CharacterTests.swift`，旧画稿精确配准测试使用 `Tests/Fixtures/Q2/` 中的冻结样本。

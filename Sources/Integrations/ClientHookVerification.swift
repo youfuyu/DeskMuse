@@ -4,9 +4,12 @@ extension App {
     /// The release self-test uses its own Mach port and never touches the real CLI or hooks.
     func verifyClientHooks() throws {
         precondition(hooks.isListening)
-        func runHelper(_ arguments: [String], binary: String = "DeskMuseHook", stdin: Data? = nil) throws {
+        let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers")
+        let contents = try FileManager.default.contentsOfDirectory(atPath: helpers.path)
+        precondition(contents == ["DeskMuseHook"])
+        func runHelper(_ arguments: [String], stdin: Data? = nil, response: String = "{}") throws {
             let helper = Process()
-            helper.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(binary)")
+            helper.executableURL = helpers.appendingPathComponent("DeskMuseHook")
             helper.arguments = arguments
             helper.environment = ["DESKMUSE_VERIFY_PORT": String(ProcessInfo.processInfo.processIdentifier)]
             let input = Pipe(), output = Pipe()
@@ -23,15 +26,15 @@ extension App {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.01))
             }
             precondition(!helper.isRunning && helper.terminationStatus == 0 && hooks.received > previous)
-            precondition(output.fileHandleForReading.readDataToEndOfFile() == Data("{}\n".utf8))
+            precondition(output.fileHandleForReading.readDataToEndOfFile() == Data((response + "\n").utf8))
         }
-        func send(_ name: String, turn: String = "test", binary: String = "DeskMuseHook") throws {
+        func send(_ name: String, turn: String = "test") throws {
             let payload = try JSONEncoder().encode(["hook_event_name": name, "turn_id": turn, "session_id": "verification"])
-            try runHelper(["hook"], binary: binary, stdin: payload)
+            try runHelper(["hook"], stdin: payload)
         }
         try send("PreModelRequest")
         precondition(model.pose == taskMapping.profiles["work"]?.pose(.thinking))
-        try send("PreToolUse", binary: "DeskMuseCodex") // Verify backward-compatible symlink alias
+        try send("PreToolUse")
         precondition(model.pose == taskMapping.profiles["work"]?.pose(.working))
         if !reduceMotion && model.pose == .working && animation.clips[.working]?[.body] != nil {
             precondition(view.loopPose == .working)
@@ -58,7 +61,14 @@ extension App {
         var customHooks = hookConfig
         customHooks.setBinding(CharacterHookBinding(enabled: true, taskID: "research"), characterID: catalog.info.id, clientID: "antigravity")
         try saveClientHookConfig(customHooks)
-        try runHelper(["emit", "--client", "antigravity", "--phase", "working", "--session", "ag-1", "--turn", "t1"], binary: "DeskMuseHook")
+        for event in ["PreInvocation", "PreToolUse", "Stop"] {
+            let payload = try JSONEncoder().encode(["hookEventName": event, "conversationId": "ag-native"])
+            try runHelper(["hook", "--client", "antigravity"], stdin: payload,
+                          response: event == "Stop" ? #"{"decision":"stop"}"# : "{}")
+            precondition(hooks.activeCount(for: "antigravity") == (event == "Stop" ? 0 : 1))
+        }
+        precondition(model.pose == taskMapping.feedback(.success("research")))
+        try runHelper(["emit", "--client", "antigravity", "--phase", "working", "--session", "ag-1", "--turn", "t1"])
         precondition(model.pose == taskMapping.profiles["research"]?.pose(.working) && hooks.receivedCount(for: "antigravity") >= 1)
         customHooks.setBinding(CharacterHookBinding(enabled: false, taskID: "research"), characterID: catalog.info.id, clientID: "antigravity")
         try saveClientHookConfig(customHooks)
@@ -69,6 +79,6 @@ extension App {
         precondition(!hooks.isListening)
         setHooksEnabled(true)
         precondition(hooks.isListening)
-        print("PASS: multi-client helper IPC (DeskMuseHook & DeskMuseCodex alias), per-character bindings, thinking, typing, completion, interrupt and reconnect")
+        print("PASS: multi-client helper IPC, per-character bindings, thinking, typing, completion, interrupt and reconnect")
     }
 }

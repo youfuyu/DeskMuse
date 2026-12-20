@@ -5,22 +5,12 @@ import CryptoKit
 /// input to the application, including prompts, paths, model output or commands.
 public struct HookSignal: Codable, Sendable, Equatable {
     public enum Phase:String, Codable, Sendable {
-        case thinking, working, completed, failedAttempt, interrupted, sessionEnd
+        case thinking, working, completed, failedAttempt, failed, interrupted, sessionEnd
     }
-    /// Omitted (nil) for default "codex" payloads to stay wire-compatible with older helpers.
-    public let client:String?
+    public let client:String
     public let phase:Phase
     public let session:String
     public let turn:String?
-
-    public var effectiveClient:String { client ?? "codex" }
-
-    public init(client:String? = nil, phase:Phase, session:String, turn:String?) {
-        self.client = client
-        self.phase = phase
-        self.session = session
-        self.turn = turn
-    }
 
     private struct Envelope: Decodable {
         let client:String?
@@ -37,26 +27,61 @@ public struct HookSignal: Codable, Sendable, Equatable {
         value.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }
     }
 
-    public static func make(client:String? = nil, phase:Phase, session:String, turn:String? = nil) -> Self? {
-        guard !session.isEmpty, session.utf8.count <= 512 else { return nil }
-        let normalizedClient:String?
-        if let rawClient = client?.trimmingCharacters(in:.whitespacesAndNewlines).lowercased(), !rawClient.isEmpty {
-            guard validClientID(rawClient) else { return nil }
-            normalizedClient = rawClient == "codex" ? nil : rawClient
-        } else {
-            normalizedClient = nil
-        }
+    public static func make(client:String, phase:Phase, session:String, turn:String? = nil) -> Self? {
+        let normalizedClient = client.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        guard validClientID(normalizedClient), !session.isEmpty, session.utf8.count <= 512 else { return nil }
         let hashedSession = token(session)
         // Only the receiving process can correlate separate helper invocations.
         // A missing turn on a non-Codex client denotes a session-scoped run.
-        if phase == .sessionEnd || (normalizedClient != nil && turn == nil) {
+        if phase == .sessionEnd || (normalizedClient != "codex" && turn == nil) {
             return Self(client:normalizedClient,phase:phase,session:hashedSession,turn:nil)
         }
         guard let turn, !turn.isEmpty, turn.utf8.count <= 512 else { return nil }
         return Self(client:normalizedClient,phase:phase,session:hashedSession,turn:token(hashedSession+"|"+turn))
     }
 
-    public static func parse(_ input:Data, client explicitClient:String? = nil) -> Self? {
+    private struct AntigravityHook: Decodable {
+        let hookEventName: String
+        let conversationId: String
+        let rootConversationId: String?
+        let terminationReason: String?
+        let fullyIdle: Bool?
+
+        var signal: HookSignal? {
+            // Child conversations must not finish or replace the parent task.
+            guard rootConversationId == nil || rootConversationId == conversationId else { return nil }
+            let phase: Phase
+            switch hookEventName {
+            case "PreInvocation": phase = .thinking
+            case "PreToolUse": phase = .working
+            case "Stop":
+                switch terminationReason {
+                case "USER_CANCELED": phase = .interrupted
+                case "ERROR", "MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED":
+                    phase = .failed
+                default:
+                    guard fullyIdle != false else { return nil }
+                    phase = .completed
+                }
+            default: return nil
+            }
+            // invocationNum increments within a single turn, so correlate by conversation.
+            return HookSignal.make(client: "antigravity", phase: phase, session: conversationId)
+        }
+    }
+
+    public static func parse(_ input: Data, client: String? = nil) -> Self? {
+        decodeHook(input, client: client).signal
+    }
+
+    public static func decodeHook(_ input: Data, client: String?) -> (signal: Self?, response: String) {
+        if client == "antigravity", let hook = try? JSONDecoder().decode(AntigravityHook.self, from: input) {
+            return (hook.signal, hook.hookEventName == "Stop" ? #"{"decision":"stop"}"# : "{}")
+        }
+        return (parseEnvelope(input, client: client), "{}")
+    }
+
+    private static func parseEnvelope(_ input:Data, client explicitClient:String?) -> Self? {
         guard let hook = try? JSONDecoder().decode(Envelope.self,from:input),
               hook.agent_id == nil,
               let rawSession = hook.session_id, !rawSession.isEmpty, rawSession.utf8.count <= 512 else { return nil }
@@ -97,7 +122,7 @@ public struct HookSignal: Codable, Sendable, Equatable {
             return nil
         }
 
-        let resolvedClient = explicitClient ?? hook.client
+        let resolvedClient = explicitClient ?? hook.client ?? "codex"
         return make(client:resolvedClient,phase:phase,session:rawSession,turn:hook.turn_id)
     }
 
@@ -109,8 +134,8 @@ public struct HookSignal: Codable, Sendable, Equatable {
         func matches(_ value:String) -> Bool {
             value.utf8.count == 32 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
         }
-        guard Self.validClientID(effectiveClient), matches(session) else { return false }
+        guard Self.validClientID(client), matches(session) else { return false }
         if phase == .sessionEnd { return turn == nil }
-        return turn.map(matches) ?? (effectiveClient != "codex")
+        return turn.map(matches) ?? (client != "codex")
     }
 }

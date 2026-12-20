@@ -48,7 +48,7 @@ struct ClientHooksTab: View {
                             .disabled(!state.hooksEnabled)
                         }
 
-                        Text("辅助程序：\(defaultHelper)（兼容 DeskMuseCodex）")
+                        Text("辅助程序：\(defaultHelper)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
@@ -161,7 +161,6 @@ struct ClientHooksTab: View {
     ) -> some View {
         let binding = state.hookConfig.binding(characterID: catalog.info.id, clientID: client.id)
         let hookCmd = client.hookCommand(helperPath: helperPath)
-        let snippet = client.configSnippet(helperPath: helperPath)
         let hookKey = "hook:\(client.id)"
         let snippetKey = "snippet:\(client.id)"
         let snippetExpanded = state.expandedSnippetClientIDs.contains(client.id)
@@ -217,6 +216,12 @@ struct ClientHooksTab: View {
                 Text(client.summary)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if client.id == "antigravity" {
+                    Text("一键写入会更新 ~/.gemini/config/hooks.json，对所有项目生效。仅接入当前项目请查看配置示例。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
 
                 HStack(spacing: 8) {
                     Text("联动任务")
@@ -273,6 +278,7 @@ struct ClientHooksTab: View {
                 }
 
                 if snippetExpanded {
+                    let snippet = client.configSnippet(helperPath: helperPath)
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(snippet.pathHint)

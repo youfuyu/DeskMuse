@@ -1,4 +1,4 @@
-# DeskMuse 1.2.2
+# DeskMuse 1.2.3
 
 从 GitHub Releases 下载 `.dmg` 并将 `DeskMuse.app` 拖入 `/Applications` 后双击打开。本地构建面向 Apple Silicon、macOS 14 及以上，使用 ad hoc 签名。已在 macOS 27.3 arm64 上运行。可移动整个应用包，资源已内置。应用不显示 Dock 图标。
 
@@ -14,14 +14,15 @@
 
 ## AI 联动（多服务商 AI 对话与多客户端钩子）
 
-- **厂商无关的 AI 对话与模型设置**：点击菜单栏叶子中的「AI 对话…」、右键桌宠菜单、双击桌宠，或使用全局快捷键 `⌥⇧D`（通过 Carbon `RegisterEventHotKey`，无需辅助功能权限）即可唤起/收起对话窗口，打开后自动聚焦输入框并支持中文输入法防误发与 `Esc` 快捷收起。
+- **厂商无关的 AI 对话与模型设置**：点击菜单栏叶子中的「AI 对话…」、右键桌宠菜单、双击桌宠，或使用全局快捷键 `⌥⇧D`（通过 Carbon `RegisterEventHotKey`，无需辅助功能权限）即可唤起/收起对话窗口，打开后自动聚焦输入框并支持中文输入法防误发与 `Esc` 快捷收起。设置和对话窗口在唤起时会前置到当前桌面，失去焦点后恢复普通窗口层级。
 - **多服务商与协议适配**：内置 `OpenAI 兼容`（`/chat/completions`）与 `Anthropic Messages`（`/v1/messages`）两套流式协议适配器，可同时保存并一键切换多套服务商配置（内置 DeepSeek、OpenAI、Claude、Gemini、Ollama 本地模型及任意自定义接口模板；本地模型支持关闭 API Key 必填）。新增其他协议只需实现 `AIProviderAdapter`。
 - 支持多会话新建/切换/删除、单条回复重新生成、回复模型与耗时角标、推理模型的折叠「思考过程」（`reasoning_content` / `thinking_delta`，后续轮次不回传推理文本）、50ms 流式合批节流、Markdown 与代码块卡片（一键复制代码）、上下文轮次裁剪（10 / 20 / 40 轮或不限）、按当前角色配置专属人设提示词以及连接测试。
 - 提问时桌宠进入「思考」，开始输出正文后切到「认真工作（打字）」，回复完成时默认仅联动情绪表情（「开心 / 灵感来了 / 害羞 / 自信 / 思考」等）不在桌宠旁弹冗长文字气泡（也可按需在设置中开启短句摘录）。
 - 配置以 `0600` 权限保存在 `~/Library/Application Support/DeskMuse/ai.json`（仅当前用户可读，拒绝符号链接，不写入项目源码；仅在 `ai.json` 缺失时自动迁移旧版 `deepseek.json`，读取失败会保留原文件并提示检查）。对话历史默认仅保存在本次运行内存中，也支持按需开启本地 `0600` 持久化（`ai-history.json`）并可随时一键清除。
-- **多客户端钩子联动（按角色独立配置）**：内置 `HookBridge` 与 `Contents/Helpers/DeskMuseHook`（保留 `DeskMuseCodex` 软链兼容），通过每用户本机 Mach IPC（`CFMessagePort`）接收脱敏阶段信号（仅 SHA-256 哈希后的 session/turn 标识与状态，不传递 prompt、路径或输出）。内置 **Codex CLI、Antigravity、Claude Code、Cursor** 及任意自定义客户端支持；每个角色都可在「设置 → 客户端钩子」中独立勾选要联动的客户端和映射的任务类型，查看最近事件时间、展开完整配置示例、一键写入 Codex / Claude Code 钩子配置或点击测试效果。命令行也可使用 `scripts/hooks install|check|remove codex|claude-code` 与 `scripts/hooks status`，钩子绑定配置保存至 `~/Library/Application Support/DeskMuse/hooks.json`（`0600` 权限）。
+- **多客户端钩子联动（按角色独立配置）**：内置 `HookBridge` 与 `Contents/Helpers/DeskMuseHook`，通过每用户本机 Mach IPC（`CFMessagePort`）接收脱敏阶段信号（仅 SHA-256 哈希后的 session/turn 标识与状态，不传递 prompt、路径或输出）。内置 **Codex CLI、Antigravity、Claude Code、Cursor** 及任意自定义客户端支持；每个角色都可在「设置 → 客户端钩子」中独立勾选要联动的客户端和映射的任务类型，查看最近事件时间、展开完整配置示例、一键写入 Codex / Antigravity / Claude Code 钩子配置或点击测试效果。命令行也可使用 `scripts/hooks install|check|remove codex|antigravity|claude-code` 与 `scripts/hooks status`，钩子绑定配置保存至 `~/Library/Application Support/DeskMuse/hooks.json`（`0600` 权限）。
 
-- 如果从 `~/Applications` 迁到了 `/Applications`，可运行 `scripts/hooks check codex` 或 `scripts/hooks check claude-code` 检查。提示“需重新安装”时，在设置里点一次“一键写入”，或使用对应的 `scripts/hooks install` 命令。安装会合并 DeskMuse 生成的重复项、更新旧路径并保留其他钩子。Codex 如提示审核，请在客户端确认新命令。
+- **Antigravity** 安装新版 DeskMuse 后，在「设置 → 客户端钩子」打开本机监听和当前角色的 Antigravity 开关，点「一键写入」。它在 `~/.gemini/config/hooks.json` 中添加 `deskmuse`，对所有项目生效。新开对话后可在该卡片查看最近事件时间。仅需单个项目时，将「配置示例」中的 `deskmuse` 合并到项目根目录的 `.agents/hooks.json`，避免重复配置。默认联动「调研」，按 [Antigravity 原生钩子协议](https://antigravity.google/docs/hooks/) 处理模型调用前、工具执行前和任务停止事件。
+- 如果从 `~/Applications` 迁到了 `/Applications`，可运行 `scripts/hooks check codex`、`scripts/hooks check antigravity` 或 `scripts/hooks check claude-code` 检查。提示“需重新安装”时，在设置里点一次“一键写入”，或使用对应的 `scripts/hooks install` 命令。安装会合并 DeskMuse 生成的重复项、更新旧路径并保留其他钩子。Codex 如提示审核，请在客户端确认新命令。
 
 ## 使用
 

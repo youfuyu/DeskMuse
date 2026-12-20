@@ -477,7 +477,7 @@ private final class ComposerNSTextView: NSTextView {
     }
 }
 
-private final class AIChatWindow: NSWindow {
+private final class AIChatWindow: DeskMuseWindow {
     override func cancelOperation(_ sender: Any?) {
         orderOut(nil)
     }
@@ -834,9 +834,8 @@ extension App {
 
     func openAIChat() {
         aiSession.reloadConfig()
-        if let window = chatWindow, window.isVisible {
-            NSApp.activate()
-            window.makeKeyAndOrderFront(nil)
+        if let window = chatWindow, window.isVisible || window.isMiniaturized {
+            window.present()
             aiSession.requestComposerFocus()
             return
         }
@@ -864,8 +863,7 @@ extension App {
         }()
         window.contentView = NSHostingView(rootView: content)
         chatWindow = window
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        window.present()
         aiSession.requestComposerFocus()
     }
 

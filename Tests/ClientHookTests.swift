@@ -15,7 +15,8 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
     let event = try signal("PreToolUse")
     let data = try JSONEncoder().encode(event)
     let payload = try #require(JSONSerialization.jsonObject(with:data) as? [String:String])
-    #expect(Set(payload.keys) == ["session","turn","phase"])
+    #expect(Set(payload.keys) == ["client","session","turn","phase"])
+    #expect(payload["client"] == "codex")
     #expect(event.valid && event.phase == .working && event.session != "thread" && event.turn != "one")
     #expect(try signal("Stop").turn == event.turn)
     #expect(try signal("Stop","one","other").turn != event.turn)
@@ -84,13 +85,13 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
 @Test func multiClientHookParsingAndPerCharacterStore() throws {
     let agJSON = Data(#"{"client":"antigravity","phase":"working","session_id":"ag-session","turn_id":"t1","prompt":"secret"}"#.utf8)
     let ag = try #require(HookSignal.parse(agJSON))
-    #expect(ag.valid && ag.effectiveClient == "antigravity" && ag.phase == .working)
+    #expect(ag.valid && ag.client == "antigravity" && ag.phase == .working)
     let encoded = try JSONEncoder().encode(ag)
     #expect(!String(decoding: encoded, as: UTF8.self).contains("secret"))
 
     let claudeJSON = Data(#"{"hook_event_name":"UserPromptSubmit","session_id":"cc-1"}"#.utf8)
     let cc = try #require(HookSignal.parse(claudeJSON, client: "claude-code"))
-    #expect(cc.valid && cc.effectiveClient == "claude-code" && cc.phase == .thinking)
+    #expect(cc.valid && cc.client == "claude-code" && cc.phase == .thinking)
 
     let fm = FileManager.default
     let home = fm.temporaryDirectory.appendingPathComponent("deskmuse-hooks-\(UUID().uuidString)")
@@ -208,25 +209,44 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
     try #require(fm.createFile(atPath: helper.path, contents: Data(), attributes: [.posixPermissions: 0o700]))
     let outside = home.appendingPathComponent("external")
     let env = ["CLAUDE_CONFIG_DIR": outside.path, "CODEX_HOME": outside.path]
-    for client in ["codex", "claude-code"] {
+    for client in ["codex", "claude-code", "antigravity"] {
         let target = try #require(ClientHookInstaller.target(for: client, helperPath: helper.path, home: home, environment: env))
         #expect(target.configURL.deletingLastPathComponent().path != outside.path)
         let normal = try #require(ClientHookInstaller.target(for: client, helperPath: helper.path, environment: env))
-        #expect(normal.configURL.deletingLastPathComponent().path == outside.path)
+        if client == "antigravity" {
+            #expect(target.configURL == home.appendingPathComponent(".gemini/config/hooks.json"))
+            #expect(normal.configURL.path.hasSuffix("/.gemini/config/hooks.json"))
+        } else {
+            #expect(normal.configURL.deletingLastPathComponent().path == outside.path)
+        }
         let file = try ClientHookInstaller.install(clientID: client, helperPath: helper.path, home: home)
         #expect(file == target.configURL)
         let original = try Data(contentsOf: file)
-        let old = home.appendingPathComponent("Applications/DeskMuse.app/Contents/Helpers/DeskMuseCodex").path
-        let oldExecutable = client == "codex" ? old : "'\(old)'"
-        let legacy = target.command.replacingOccurrences(of: "'\(helper.path)'", with: oldExecutable)
+        let userHelper = home.appendingPathComponent("Applications/DeskMuse.app/Contents/Helpers/DeskMuseHook").path
+        let userCommand = target.command.replacingOccurrences(of: helper.path, with: userHelper)
         var doc = try #require(JSONSerialization.jsonObject(with: original) as? [String: Any])
-        var hooks = try #require(doc["hooks"] as? [String: [[String: [[String: Any]]]]])
+        var hooks = try #require(doc[target.groupKey] as? [String: [[String: Any]]])
+        if client == "antigravity" {
+            let profile = try #require(ClientHookProfile.builtIn.first { $0.id == client })
+            let snippet = profile.configSnippet(helperPath: helper.path)
+            let sample = try #require(JSONSerialization.jsonObject(with: Data(snippet.content.utf8)) as? NSDictionary)
+            #expect(sample.isEqual(to: doc))
+            #expect(Set(hooks.keys) == ["PreInvocation", "PreToolUse", "Stop"])
+            #expect(hooks["PreToolUse"]?.first?["matcher"] as? String == "*")
+            #expect(hooks["PreInvocation"]?.first?["command"] as? String == target.command)
+            #expect(hooks["Stop"]?.first?["command"] as? String == target.command)
+        }
         for event in target.events {
             var entry = try #require(hooks[event]?.first)
-            entry["hooks"]?[0]["command"] = legacy
+            if var handlers = entry["hooks"] as? [[String: Any]] {
+                handlers[0]["command"] = userCommand
+                entry["hooks"] = handlers
+            } else {
+                entry["command"] = userCommand
+            }
             hooks[event] = [entry, entry]
         }
-        doc["hooks"] = hooks
+        doc[target.groupKey] = hooks
         try JSONSerialization.data(withJSONObject: doc).write(to: file)
         #expect(!ClientHookInstaller.isInstalled(clientID: client, helperPath: helper.path, home: home))
         _ = try ClientHookInstaller.install(clientID: client, helperPath: helper.path, home: home)
@@ -270,5 +290,70 @@ private func signal(_ name:String, _ turn:String = "one", _ session:String = "th
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
         _ = try ClientHookInstaller.remove(clientID: client, helperPath: helper.path, home: home)
         #expect(!ClientHookInstaller.isInstalled(clientID: client, helperPath: helper.path, home: home))
+    }
+}
+
+@MainActor @Test func antigravityNativeTurnsAndStopReasons() throws {
+    let center = TaskCenter()
+    let source = ClientHookSource(portName: nil)
+    center.connect(source)
+    var results = [TaskUpdate.Result]()
+    center.onChange = { if let result = $0.result { results.append(result) } }
+    func receive(_ name: String, reason: String = "NO_TOOL_CALL", idle: Bool = true,
+                 root: String = "private-id") throws {
+        let payload: [String: Any] = ["conversationId": "private-id", "rootConversationId": root,
+            "hookEventName": name, "fullyIdle": idle, "terminationReason": reason,
+            "invocationNum": 2, "lastUserInput": "private prompt", "cwd": "/private/path"]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        #expect(HookSignal.parse(data, client: "claude-code") == nil)
+        let decoded = HookSignal.decodeHook(data, client: "antigravity")
+        #expect(decoded.response == (name == "Stop" ? #"{"decision":"stop"}"# : "{}"))
+        if let event = decoded.signal {
+            let wire = try JSONEncoder().encode(event)
+            #expect(!String(decoding: wire, as: UTF8.self).contains("private"))
+            #expect(event.turn == nil)
+            source.receive(event, at: 1)
+        }
+    }
+    try receive("PreInvocation")
+    #expect(center.engine.foreground?.phase == .thinking)
+    try receive("PreToolUse")
+    #expect(center.engine.foreground?.phase == .working)
+    try receive("Stop", root: "different-parent")
+    try receive("Stop", idle: false)
+    #expect(source.activeCount == 1 && results.isEmpty)
+    try receive("Stop")
+    try receive("Stop")
+    #expect(source.activeCount == 0 && results == [.success("work")])
+    try receive("PreInvocation")
+    try receive("Stop", reason: "USER_CANCELED")
+    #expect(source.activeCount == 0 && results.count == 1)
+    try receive("PreInvocation")
+    try receive("Stop", reason: "ERROR")
+    #expect(source.activeCount == 0 && results.last == .failure("work"))
+}
+
+@Test func antigravityPreservesUnrelatedHooksAndDisabledDefinitions() throws {
+    let fm = FileManager.default
+    let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: home) }
+    let file = home.appendingPathComponent(".gemini/config/hooks.json")
+    try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let helper = home.appendingPathComponent("user's folder DeskMuseHook").path
+    try #require(fm.createFile(atPath: helper, contents: Data(), attributes: [.posixPermissions: 0o700]))
+    let other = ["format": ["Stop": [["command": "format"]]]]
+    try JSONSerialization.data(withJSONObject: other).write(to: file)
+    _ = try ClientHookInstaller.install(clientID: "antigravity", helperPath: helper, home: home)
+    #expect(ClientHookInstaller.isInstalled(clientID: "antigravity", helperPath: helper, home: home))
+    _ = try ClientHookInstaller.remove(clientID: "antigravity", helperPath: helper, home: home)
+    let restored = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? NSDictionary)
+    #expect(restored.isEqual(to: other))
+    for raw in [#"{"deskmuse":{"enabled":false}}"#, #"{"deskmuse":{"Stop":[{"command":"user"}]}}"#] {
+        let original = Data(raw.utf8)
+        try original.write(to: file)
+        #expect(throws: Error.self) {
+            try ClientHookInstaller.install(clientID: "antigravity", helperPath: helper, home: home)
+        }
+        #expect(try Data(contentsOf: file) == original)
     }
 }

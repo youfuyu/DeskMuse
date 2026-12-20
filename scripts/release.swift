@@ -150,10 +150,6 @@ func buildRelease() throws {
 
     let helper = helpers.appendingPathComponent("DeskMuseHook")
     try fm.copyItem(at: binDir.appendingPathComponent("DeskMuseHook"), to: helper)
-    try fm.createSymbolicLink(
-        atPath: helpers.appendingPathComponent("DeskMuseCodex").path,
-        withDestinationPath: "DeskMuseHook"
-    )
     try fm.copyItem(at: binDir.appendingPathComponent("DeskMuse"), to: mac.appendingPathComponent("DeskMuse"))
 
     let bundledPlist = app.appendingPathComponent("Contents/Info.plist")

@@ -786,14 +786,13 @@ extension App {
 
     func openSettings(tab: SettingsTab = .general) {
         aiSession.reloadConfig()
-        if let window = settingsWindow, window.isVisible, let existing = settingsState {
+        if let window = settingsWindow, (window.isVisible || window.isMiniaturized), let existing = settingsState {
             existing.selectedTab = tab
             if tab == .hooks {
                 existing.installedHookClientIDs = computeInstalledHookClientIDs()
             }
             syncSettingsUI()
-            NSApp.activate()
-            window.makeKeyAndOrderFront(nil)
+            window.present()
             return
         }
         let state = SettingsCenterState(
@@ -813,7 +812,7 @@ extension App {
             let frame = NSScreen.main?.visibleFrame
             let width = min(980, (frame?.width ?? 1040) - 40)
             let height = min(690, (frame?.height ?? 760) - 50)
-            let created = NSWindow(
+            let created = DeskMuseWindow(
                 contentRect: NSRect(x: 0, y: 0, width: width, height: height),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered,
@@ -829,8 +828,7 @@ extension App {
         }()
         window.contentView = NSHostingView(rootView: content)
         settingsWindow = window
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        window.present()
     }
 
     func rebuildSettingsContentIfOpen() {

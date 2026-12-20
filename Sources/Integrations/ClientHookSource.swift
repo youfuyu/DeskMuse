@@ -128,7 +128,7 @@ import DeskMuseTasks
     }
 
     private func send(_ action:TaskEvent.Action, _ run:Run) {
-        let scopedRun = run.client == "codex" ? run.id : "\(run.client):\(run.id)"
+        let scopedRun = "\(run.client):\(run.id)"
         emit?(TaskEvent(task:run.task,run:scopedRun,action:action,initialPhase:run.phase))
     }
 
@@ -142,7 +142,7 @@ import DeskMuseTasks
 
     func receive(_ event:HookSignal, at time:Double) {
         guard emit != nil, event.valid else { return }
-        let client = event.effectiveClient
+        let client = event.client
         counters[event.phase.rawValue,default:0] += 1
         clientCounters[client,default:0] += 1
         lastEventAt[client] = Date()
@@ -195,6 +195,8 @@ import DeskMuseTasks
             sessions[key] = run
             if isNew { send(.start,run) }
             else if changed { send(phase == .working ? .progress : .thinking,run) }
+        case .failed:
+            if sessions[key]?.id == id { finish(key, .failure) }
         case .completed, .interrupted, .failedAttempt:
             guard sessions[key]?.id == id else { return }
             if event.phase == .failedAttempt {

@@ -82,7 +82,6 @@ func deliver() throws {
     let helper = helpers.appendingPathComponent("DeskMuseHook")
     try fm.copyItem(at: URL(fileURLWithPath: bin).appendingPathComponent("DeskMuseHook"), to: helper)
     try run(["codesign", "--force", "--sign", "-", "--identifier", "io.github.youfuyu.DeskMuse.helper", helper.path])
-    try fm.createSymbolicLink(atPath: helpers.appendingPathComponent("DeskMuseCodex").path, withDestinationPath: "DeskMuseHook")
     let executable = mac.appendingPathComponent("DeskMuse")
     try fm.copyItem(at: URL(fileURLWithPath: bin).appendingPathComponent("DeskMuse"), to: executable)
     try fm.copyItem(at: URL(fileURLWithPath: "Info.plist"), to: app.appendingPathComponent("Contents/Info.plist"))

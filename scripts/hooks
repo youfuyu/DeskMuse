@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Install, check, or remove DeskMuse hook entries for Codex CLI or Claude Code."""
+"""Install, check, or remove DeskMuse hook entries for Codex CLI, Antigravity or Claude Code."""
 import json
 import os
 from pathlib import Path
-import shlex
 import sys
 import tempfile
 
@@ -11,7 +10,7 @@ HELPER_DIRS = (
     Path("/Applications/DeskMuse.app/Contents/Helpers"),
     Path.home() / "Applications/DeskMuse.app/Contents/Helpers",
 )
-HELPER_NAMES = ("DeskMuseHook", "DeskMuseCodex")
+HELPER_NAME = "DeskMuseHook"
 
 TARGETS = {
     "codex": {
@@ -22,6 +21,15 @@ TARGETS = {
         "timeout": 2,
         "remove_empty_file": True,
         "note": "请在 Codex /hooks 中审核 DeskMuseHook。脚本不会修改信任设置。",
+    },
+    "antigravity": {
+        "home": lambda: Path.home() / ".gemini" / "config",
+        "file": "hooks.json",
+        "events": ("PreInvocation", "PreToolUse", "Stop"),
+        "args": "hook --client antigravity",
+        "timeout": 2,
+        "remove_empty_file": True,
+        "note": "已写入 Antigravity 全局钩子。请在新会话中检查 DeskMuse 联动。",
     },
     "claude-code": {
         "home": lambda: Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"),
@@ -41,13 +49,15 @@ def unique(pairs):
     return dict(pairs)
 
 
-def make_entry(helper: Path, args: str, timeout, legacy=False):
+def make_entry(helper: Path, args: str, timeout, event=None):
     # Same single-quoted command as ClientHookProfile.hookCommand, even for simple paths.
-    exe = shlex.quote(str(helper)) if legacy else "'" + str(helper).replace("'", "'\\''") + "'"
+    exe = "'" + str(helper).replace("'", "'\\''") + "'"
     command = f"if [ -x {exe} ]; then {exe} {args}; fi"
     hook = {"type": "command", "command": command}
     if timeout is not None:
         hook["timeout"] = timeout
+    if event is not None:
+        return {"matcher": "*", "hooks": [hook]} if event == "PreToolUse" else hook
     return {"hooks": [hook]}
 
 
@@ -57,11 +67,10 @@ def executable(path):
 
 def resolve_helper(folders):
     for folder in folders:
-        for name in HELPER_NAMES:
-            candidate = folder / name
-            if executable(candidate):
-                return candidate
-    return folders[0] / HELPER_NAMES[0]
+        candidate = folder / HELPER_NAME
+        if executable(candidate):
+            return candidate
+    return folders[0] / HELPER_NAME
 
 
 def run(mode: str, client: str, folders=HELPER_DIRS):
@@ -71,7 +80,7 @@ def run(mode: str, client: str, folders=HELPER_DIRS):
             raise ValueError("未找到已安装的 DeskMuse.app（已检查 /Applications 与 ~/Applications）。")
         os.execv(str(helper), [str(helper), "status"])
     if mode not in ("install", "remove", "check") or client not in TARGETS:
-        raise ValueError("用法: scripts/hooks install|remove|check codex|claude-code  或  scripts/hooks status")
+        raise ValueError("用法: scripts/hooks install|remove|check codex|antigravity|claude-code  或  scripts/hooks status")
 
     spec = TARGETS[client]
     home = spec["home"]()
@@ -84,27 +93,33 @@ def run(mode: str, client: str, folders=HELPER_DIRS):
 
     before = path.read_bytes() if path.exists() else None
     doc = json.loads(before, object_pairs_hook=unique) if before is not None else {}
-    if not isinstance(doc, dict) or not isinstance(doc.get("hooks", {}), dict):
-        raise ValueError(f"请检查 {path.name} 的 hooks 对象。")
+    native = client == "antigravity"
+    key = "deskmuse" if native else "hooks"
+    if not isinstance(doc, dict) or not isinstance(doc.get(key, {}), dict):
+        raise ValueError(f"请检查 {path.name} 的 {key} 对象。")
 
-    hooks = doc.setdefault("hooks", {})
-    primary_entry = make_entry(helper, spec["args"], spec["timeout"])
-    known_entries = [
-        make_entry(folder / name, spec["args"], spec["timeout"], legacy)
-        for folder in folders
-        for name in HELPER_NAMES
-        for legacy in (False, True)
-    ]
+    hooks = doc.setdefault(key, {})
+    disabled = native and hooks.get("enabled") is False
+    if mode == "install" and disabled:
+        raise ValueError("Antigravity 已禁用 deskmuse，请在 hooks.json 中启用后重试。")
+    check_owner = native and mode == "install" and bool(hooks.keys() - {"enabled"})
     changed = False
-
     for name in spec["events"]:
+        event = name if native else None
+        primary_entry = make_entry(helper, spec["args"], spec["timeout"], event=event)
+        known_entries = [
+            make_entry(folder / HELPER_NAME, spec["args"], spec["timeout"], event=event)
+            for folder in folders
+        ]
         groups = hooks.get(name, [])
         if not isinstance(groups, list):
-            raise ValueError(f"请检查 hooks.{name}。")
+            raise ValueError(f"请检查 {key}.{name}。")
         managed = [e for e in groups if e in known_entries]
+        if managed:
+            check_owner = False
         current = managed == [primary_entry]
         if mode == "check":
-            ready = current and executable(helper)
+            ready = current and executable(helper) and not disabled
             print(client, name, "已配置" if ready else ("需重新安装" if managed else "未配置"))
             continue
         if (mode == "install" and current) or (mode == "remove" and not managed):
@@ -119,9 +134,11 @@ def run(mode: str, client: str, folders=HELPER_DIRS):
             del hooks[name]
         changed = True
 
+    if check_owner:
+        raise ValueError("hooks.json 中已存在自定义 deskmuse 配置，请先更名。")
     if changed:
         if not hooks:
-            doc.pop("hooks", None)
+            doc.pop(key, None)
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=home, delete=False) as f:
             f.write((json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode())
@@ -150,6 +167,6 @@ if __name__ == "__main__":
         elif len(argv) == 2:
             run(argv[0], argv[1])
         else:
-            raise ValueError("用法: scripts/hooks install|remove|check codex|claude-code  或  scripts/hooks status")
+            raise ValueError("用法: scripts/hooks install|remove|check codex|antigravity|claude-code  或  scripts/hooks status")
     except (ValueError, OSError) as error:
         sys.exit(str(error))

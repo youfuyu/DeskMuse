@@ -49,54 +49,11 @@ struct ClientHookProfile: Codable, Equatable, Identifiable, Sendable {
 
     func configSnippet(helperPath: String) -> (pathHint: String, content: String) {
         let command = hookCommand(helperPath: helperPath)
-        let escaped = command
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
+        let hint: String
         switch id {
-        case "codex":
-            return (
-                "~/.codex/hooks.json（也可在项目目录运行 scripts/hooks install codex）",
-                """
-                {
-                  "hooks": {
-                    "PreModelRequest": [{ "hooks": [{ "type": "command", "command": "\(escaped)", "timeout": 2 }] }],
-                    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "\(escaped)", "timeout": 2 }] }],
-                    "PostModelRequest": [{ "hooks": [{ "type": "command", "command": "\(escaped)", "timeout": 2 }] }],
-                    "Stop": [{ "hooks": [{ "type": "command", "command": "\(escaped)", "timeout": 2 }] }],
-                    "Interrupt": [{ "hooks": [{ "type": "command", "command": "\(escaped)", "timeout": 2 }] }],
-                    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "\(escaped)", "timeout": 2 }] }]
-                  }
-                }
-                """
-            )
-        case "claude-code":
-            return (
-                "~/.claude/settings.json 的 hooks 字段",
-                """
-                {
-                  "hooks": {
-                    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\(escaped)" }] }],
-                    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "\(escaped)" }] }],
-                    "Stop": [{ "hooks": [{ "type": "command", "command": "\(escaped)" }] }],
-                    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "\(escaped)" }] }]
-                  }
-                }
-                """
-            )
-        case "antigravity":
-            let q = shellQuote(helperPath)
-            return (
-                "Antigravity Hook / 脚本接入（支持 hook JSON 或 emit 阶段上报）",
-                """
-                # 方式 1：Hook 标准输入 JSON
-                \(command)
-
-                # 方式 2：直接按阶段上报（思考 → 执行 → 完成）
-                \(q) emit --client antigravity --phase thinking --session "$SESSION_ID" --turn "$TURN_ID"
-                \(q) emit --client antigravity --phase working  --session "$SESSION_ID" --turn "$TURN_ID"
-                \(q) emit --client antigravity --phase completed --session "$SESSION_ID" --turn "$TURN_ID"
-                """
-            )
+        case "codex": hint = "~/.codex/hooks.json（也可在项目目录运行 scripts/hooks install codex）"
+        case "claude-code": hint = "~/.claude/settings.json 的 hooks 字段"
+        case "antigravity": hint = "全局 ~/.gemini/config/hooks.json · 单个项目 .agents/hooks.json"
         default:
             let q = shellQuote(helperPath)
             return (
@@ -111,6 +68,16 @@ struct ClientHookProfile: Codable, Equatable, Identifiable, Sendable {
                 """
             )
         }
+        guard let target = ClientHookInstaller.target(for: id, helperPath: helperPath) else {
+            return (hint, command)
+        }
+        let definition = Dictionary(uniqueKeysWithValues: target.events.map {
+            ($0, [target.entry(for: $0, command: command)])
+        })
+        guard let data = try? JSONSerialization.data(withJSONObject: [target.groupKey: definition],
+                                                      options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        else { return (hint, command) }
+        return (hint, String(decoding: data, as: UTF8.self))
     }
 
     private func shellQuote(_ value: String) -> String {
@@ -235,18 +202,38 @@ struct ClientHookStore: Sendable {
     }
 }
 
-/// Safe atomic installer for known client hook JSON files (Codex CLI & Claude Code).
+/// Safe atomic installer for known client hook JSON files.
 enum ClientHookInstaller {
     struct Target {
         let configURL: URL
+        let groupKey: String
         let events: [String]
         let command: String
         let knownCommands: Set<String>
         let timeout: Int?
+
+        // Antigravity uses direct invocation/stop handlers and matcher groups for tools.
+        func entry(for event: String, command: String) -> [String: Any] {
+            var hook: [String: Any] = ["type": "command", "command": command]
+            if let timeout { hook["timeout"] = timeout }
+            if groupKey == "deskmuse" {
+                return event == "PreToolUse" ? ["matcher": "*", "hooks": [hook]] : hook
+            }
+            return ["hooks": [hook]]
+        }
+
+        func managedCommand(_ candidate: Any, event: String) -> String? {
+            guard let dict = candidate as? [String: Any] else { return nil }
+            let handler = (dict["hooks"] as? [[String: Any]])?.first ?? dict
+            guard let cmd = handler["command"] as? String, knownCommands.contains(cmd),
+                  NSDictionary(dictionary: dict).isEqual(to: entry(for: event, command: cmd))
+            else { return nil }
+            return cmd
+        }
     }
 
     static func supportsAutoInstall(_ clientID: String) -> Bool {
-        clientID == "codex" || clientID == "claude-code"
+        ["codex", "claude-code", "antigravity"].contains(clientID)
     }
 
     static func target(for clientID: String, helperPath: String, home: URL? = nil,
@@ -258,54 +245,32 @@ enum ClientHookInstaller {
         let override = environment[codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"]
         let directory: URL
         // An explicitly injected home owns the entire layout, including client settings.
-        if home == nil, let override, !override.isEmpty {
+        if clientID == "antigravity" {
+            directory = root.appendingPathComponent(".gemini/config")
+        } else if home == nil, let override, !override.isEmpty {
             directory = URL(fileURLWithPath: override)
         } else {
             directory = root.appendingPathComponent(codex ? ".codex" : ".claude")
         }
 
-        let folders = [
-            URL(fileURLWithPath: helperPath).deletingLastPathComponent(),
-            URL(fileURLWithPath: "/Applications/DeskMuse.app/Contents/Helpers"),
-            root.appendingPathComponent("Applications/DeskMuse.app/Contents/Helpers")
-        ]
         let command = client.hookCommand(helperPath: helperPath)
-        var known: Set<String> = [command]
-        for folder in folders {
-            for name in ["DeskMuseHook", "DeskMuseCodex"] {
-                let path = folder.appendingPathComponent(name).path
-                let quoted = client.hookCommand(helperPath: path)
-                known.insert(quoted)
-                // Old scripts/hooks used shlex.quote, which omits quotes for safe paths.
-                if path.range(of: #"^[a-zA-Z0-9_@%+=:,./-]+$"#, options: .regularExpression) != nil {
-                    known.insert(quoted.replacingOccurrences(of: "'\(path)'", with: path))
-                }
-            }
+        let known: Set<String> = [
+            command,
+            client.hookCommand(helperPath: "/Applications/DeskMuse.app/Contents/Helpers/DeskMuseHook"),
+            client.hookCommand(helperPath: root.appendingPathComponent("Applications/DeskMuse.app/Contents/Helpers/DeskMuseHook").path)
+        ]
+        if clientID == "antigravity" {
+            return Target(configURL: directory.appendingPathComponent("hooks.json"), groupKey: "deskmuse",
+                          events: ["PreInvocation", "PreToolUse", "Stop"],
+                          command: command, knownCommands: known, timeout: 2)
         }
         return Target(
             configURL: directory.appendingPathComponent(codex ? "hooks.json" : "settings.json"),
+            groupKey: "hooks",
             events: codex ? ["PreModelRequest", "PreToolUse", "PostModelRequest", "Stop", "Interrupt", "SessionEnd"]
                           : ["UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"],
             command: command, knownCommands: known, timeout: codex ? 2 : nil
         )
-    }
-
-    private static func hookEntry(command: String, timeout: Int?) -> [String: Any] {
-        var hook: [String: Any] = ["type": "command", "command": command]
-        if let timeout { hook["timeout"] = timeout }
-        return ["hooks": [hook]]
-    }
-
-    private static func managedCommand(_ candidate: Any, target: Target) -> String? {
-        guard let dict = candidate as? [String: Any],
-              let hooks = dict["hooks"] as? [[String: Any]],
-              hooks.count == 1,
-              let first = hooks.first,
-              first["type"] as? String == "command",
-              let cmd = first["command"] as? String, target.knownCommands.contains(cmd),
-              NSDictionary(dictionary: dict).isEqual(to: hookEntry(command: cmd, timeout: target.timeout))
-        else { return nil }
-        return cmd
     }
 
     private static func executable(_ path: String) -> Bool {
@@ -320,10 +285,11 @@ enum ClientHookInstaller {
               (try? SecureLocalFile.rejectSymlink(target.configURL)) != nil,
               let data = try? Data(contentsOf: target.configURL),
               let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let hooks = doc["hooks"] as? [String: Any] else { return false }
+              let hooks = doc[target.groupKey] as? [String: Any] else { return false }
+        if clientID == "antigravity" && hooks["enabled"] as? Bool == false { return false }
         return target.events.allSatisfy { event in
             guard let groups = hooks[event] as? [Any] else { return false }
-            return groups.compactMap { managedCommand($0, target: target) } == [target.command]
+            return groups.compactMap { target.managedCommand($0, event: event) } == [target.command]
         }
     }
 
@@ -352,31 +318,40 @@ enum ClientHookInstaller {
             }
             doc = parsed
         }
-        var hooks = (doc["hooks"] as? [String: Any]) ?? [:]
-        if doc["hooks"] != nil && !(doc["hooks"] is [String: Any]) {
-            throw AIChatError.storage("请检查 \(target.configURL.lastPathComponent) 中的 hooks 字段。")
+        var hooks = (doc[target.groupKey] as? [String: Any]) ?? [:]
+        if doc[target.groupKey] != nil && !(doc[target.groupKey] is [String: Any]) {
+            throw AIChatError.storage("请检查 \(target.configURL.lastPathComponent) 中的 \(target.groupKey) 字段。")
         }
 
-        let entry = hookEntry(command: target.command, timeout: target.timeout)
+        if clientID == "antigravity", install, !hooks.isEmpty {
+            guard hooks["enabled"] as? Bool != false else {
+                throw AIChatError.storage("Antigravity 已禁用 deskmuse，请在 hooks.json 中启用后重试。")
+            }
+            guard hooks.keys.allSatisfy({ $0 == "enabled" }) || target.events.contains(where: { event in
+                (hooks[event] as? [Any])?.contains { target.managedCommand($0, event: event) != nil } == true
+            }) else {
+                throw AIChatError.storage("hooks.json 中已存在自定义 deskmuse 配置，请先更名。")
+            }
+        }
         var changed = false
         for event in target.events {
             var groups = (hooks[event] as? [Any]) ?? []
             if hooks[event] != nil && !(hooks[event] is [Any]) {
-                throw AIChatError.storage("请检查 hooks.\(event) 字段格式。")
+                throw AIChatError.storage("请检查 \(target.groupKey).\(event) 字段格式。")
             }
-            let commands = groups.compactMap { managedCommand($0, target: target) }
+            let commands = groups.compactMap { target.managedCommand($0, event: event) }
             if commands == (install ? [target.command] : []) { continue }
-            let position = groups.firstIndex { managedCommand($0, target: target) != nil } ?? groups.count
-            groups.removeAll { managedCommand($0, target: target) != nil }
-            if install { groups.insert(entry, at: position) }
+            let position = groups.firstIndex { target.managedCommand($0, event: event) != nil } ?? groups.count
+            groups.removeAll { target.managedCommand($0, event: event) != nil }
+            if install { groups.insert(target.entry(for: event, command: target.command), at: position) }
             if groups.isEmpty { hooks.removeValue(forKey: event) }
             else { hooks[event] = groups }
             changed = true
         }
 
         if changed {
-            if hooks.isEmpty { doc.removeValue(forKey: "hooks") }
-            else { doc["hooks"] = hooks }
+            if hooks.isEmpty { doc.removeValue(forKey: target.groupKey) }
+            else { doc[target.groupKey] = hooks }
 
             let folder = target.configURL.deletingLastPathComponent()
             if !fm.fileExists(atPath: folder.path) {

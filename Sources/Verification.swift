@@ -268,10 +268,25 @@ extension App {
         let chatItem = menu.items.first { $0.representedObject as? String == "aiChat" }!
         selectItem(chatItem)
         precondition(chatWindow?.isVisible == true && chatWindow?.title == "DeskMuse · AI 对话")
+        func verifyFront(_ window: DeskMuseWindow) {
+            precondition(window.isVisible && !window.isMiniaturized)
+            precondition(window.collectionBehavior.contains([.moveToActiveSpace, .fullScreenAuxiliary]))
+            precondition(window.level.rawValue > NSWindow.Level.floating.rawValue)
+            precondition(NSApp.orderedWindows.first(where: { $0 === settingsWindow || $0 === chatWindow }) === window)
+        }
+        verifyFront(chatWindow!)
         for tab in SettingsTab.allCases {
             openSettings(tab: tab)
             precondition(settingsWindow?.isVisible == true && settingsState?.selectedTab == tab)
         }
+        verifyFront(settingsWindow!)
+        precondition(chatWindow?.level == .normal)
+        openAIChat()
+        verifyFront(chatWindow!)
+        precondition(settingsWindow?.level == .normal)
+        openAISettings()
+        verifyFront(settingsWindow!)
+        print("PASS: settings and chat come forward on open and repeated activation")
         setPetOpacity(80)
         precondition(abs(panel.alphaValue - 0.8) < 0.01)
         setPetOpacity(100)

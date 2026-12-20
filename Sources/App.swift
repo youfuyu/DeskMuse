@@ -36,6 +36,39 @@ enum LaunchGuard {
     }
 }
 
+/// Only the focused utility window should sit above the floating pet and its bubble.
+class DeskMuseWindow: NSWindow {
+    private static let foregroundLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+
+    private func raiseAbovePet() {
+        // During activation the previous window may never have become key.
+        for case let other as DeskMuseWindow in NSApp.windows where other !== self {
+            other.level = .normal
+        }
+        level = Self.foregroundLevel
+    }
+
+    func present() {
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        if isMiniaturized { deminiaturize(nil) }
+        // Activation of an accessory app may finish after the menu or hotkey callback.
+        raiseAbovePet()
+        NSApp.activate()
+        makeKeyAndOrderFront(nil)
+        orderFrontRegardless()
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        raiseAbovePet()
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        level = .normal
+    }
+}
+
 @main @MainActor
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static func main() {
@@ -50,9 +83,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let prefs = CommandLine.arguments.contains("--verify")
         ? UserDefaults(suiteName:"io.github.youfuyu.DeskMuse.verify")! : UserDefaults.standard
     let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
-    var settingsWindow: NSWindow?
+    var settingsWindow: DeskMuseWindow?
     var settingsState: SettingsCenterState?
-    var chatWindow: NSWindow?
+    var chatWindow: DeskMuseWindow?
     var catalog: Catalog!
     var model = Behavior()
     let taskCenter = TaskCenter()
@@ -98,6 +131,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var now: Double { ProcessInfo.processInfo.systemUptime }
     var screens: [CGRect] { NSScreen.screens.map(\.visibleFrame) }
 
+    func applicationDidResignActive(_ notification: Notification) {
+        settingsWindow?.level = .normal
+        chatWindow?.level = .normal
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains("--verify") {
             prefs.removePersistentDomain(forName:"io.github.youfuyu.DeskMuse.verify")
@@ -141,9 +179,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 )
             }
             prefs.importPreviousSettings()
-        }
-        if prefs.object(forKey:"hooksEnabled") == nil, let legacyHooks = prefs.object(forKey:"codexEnabled") {
-            prefs.set(legacyHooks,forKey:"hooksEnabled")
         }
         prefs.register(defaults:["hooksEnabled":true,"size":160,"opacity":100,"hideFullscreen":false,"top":true,"idle":true,"sleep":10,"lines":true])
         do {

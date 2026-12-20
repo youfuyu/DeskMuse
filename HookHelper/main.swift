@@ -42,12 +42,12 @@ if command == "status" && args.count == 1 {
     var data = Data()
     let limit = 8 * 1024 * 1024
     while let chunk = try? input.read(upToCount: 65536), !chunk.isEmpty {
-        if port != nil && data.count <= limit { data.append(chunk) }
+        if (port != nil || client == "antigravity") && data.count <= limit { data.append(chunk) }
     }
-    if let port, data.count <= limit, let event = HookSignal.parse(data, client: client) {
-        HookPort.post(event, to: port)
-    }
-    print("{}")
+    guard data.count <= limit else { print("{}"); exit(0) }
+    let hook = HookSignal.decodeHook(data, client: client)
+    if let port, let event = hook.signal { HookPort.post(event, to: port) }
+    print(hook.response)
 } else if command == "emit" {
     let client = optionValue("--client", in: args) ?? env["DESKMUSE_CLIENT"] ?? "custom"
     guard let rawPhase = optionValue("--phase", in: args), let phase = parsePhase(rawPhase) else {
