@@ -7,10 +7,12 @@ struct PackError: LocalizedError {
 }
 
 struct CharacterInfo: Codable {
-    enum CodingKeys: String, CodingKey, CaseIterable { case version,id,name,defaultPose,order,tasks }
+    enum CodingKeys: String, CodingKey, CaseIterable { case version,id,name,defaultPose,order,idle,click,tasks }
     var version:Int
     let id, name, defaultPose:String
     var order:[String]?
+    var idle:[String]?
+    var click:[String]?
     var tasks:[String:TaskProfile]?
 }
 
@@ -116,7 +118,14 @@ struct Catalog {
     var prefix:String { info.id == CharacterStore.builtinID ? "" : "character.\(info.id)." }
     func resolve(_ pose:Pose) -> Pose { pictures[pose] == nil ? fallback : pose }
     func choices(_ prefs:UserDefaults? = nil) -> Expressions {
-        Expressions(prefs,poses:poses,defaultPose:fallback,prefix:prefix)
+        Expressions(
+            prefs,
+            poses:poses,
+            defaultPose:fallback,
+            defaultIdle:info.idle?.compactMap(Pose.init(rawValue:)),
+            defaultClick:info.click?.compactMap(Pose.init(rawValue:)),
+            prefix:prefix
+        )
     }
 
     init(_ root:URL, overrides:URL? = nil) throws {

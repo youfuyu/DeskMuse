@@ -61,11 +61,18 @@ enum PackValidation {
             guard poses.contains(id) else { throw PackError("\(field) 引用了不存在的表情 \(id)，请检查 Poses 目录。") }
         }
         try reference(info.defaultPose,"defaultPose")
-        var seen = Set<String>()
-        for (index,id) in (info.order ?? []).enumerated() {
-            try reference(id,"order[\(index)]")
-            guard seen.insert(id).inserted else { throw PackError("order[\(index)] 请删除重复的 \(id)。") }
+        func list(_ values:[String]?, field:String, nonEmpty:Bool = false) throws {
+            guard let values else { return }
+            if nonEmpty && values.isEmpty { throw PackError("\(field) 至少需要一个表情。") }
+            var seen = Set<String>()
+            for (index,id) in values.enumerated() {
+                try reference(id,"\(field)[\(index)]")
+                guard seen.insert(id).inserted else { throw PackError("\(field)[\(index)] 请删除重复的 \(id)。") }
+            }
         }
+        try list(info.order,field:"order")
+        try list(info.idle,field:"idle",nonEmpty:true)
+        try list(info.click,field:"click",nonEmpty:true)
         for (id,task) in (info.tasks ?? [:]).sorted(by:{$0.key < $1.key}) {
             guard Pose(rawValue:id) != nil else { throw PackError("tasks.\(id) 请使用有效任务 ID。") }
             guard !task.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {

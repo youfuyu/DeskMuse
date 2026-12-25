@@ -1,12 +1,14 @@
 import Foundation
 
 struct Expressions {
+    static let defaultIdle: [Pose] = [.reading, .tea, .thinking, .idea]
+    static let defaultClick: [Pose] = [.greet, .happy, .idea, .shy, .confidence, .annoyed]
     var base: Pose = .rest
-    var idle: [Pose] = [.reading, .tea, .thinking, .idea]
-    var click: [Pose] = [.greet, .happy, .idea, .shy, .confidence, .annoyed]
+    var idle: [Pose] = Self.defaultIdle
+    var click: [Pose] = Self.defaultClick
 
     init(_ prefs: UserDefaults? = nil, poses:[Pose] = Pose.standard,
-         defaultPose:Pose = .rest, prefix:String = "") {
+         defaultPose:Pose = .rest, defaultIdle:[Pose]? = nil, defaultClick:[Pose]? = nil, prefix:String = "") {
         func pool(_ key:String, fallback:[Pose]) -> [Pose] {
             let ids = prefs?.stringArray(forKey:prefix+key) ?? []
             let selected = poses.filter { ids.contains($0.rawValue) }
@@ -15,8 +17,8 @@ struct Expressions {
         }
         let saved = prefs?.string(forKey:prefix+"basePose")
         base = poses.first { $0.rawValue == saved } ?? defaultPose
-        idle = pool("idlePoses",fallback:idle)
-        click = pool("clickPoses",fallback:click)
+        idle = pool("idlePoses",fallback:defaultIdle ?? Self.defaultIdle)
+        click = pool("clickPoses",fallback:defaultClick ?? Self.defaultClick)
     }
 
     func save(_ prefs:UserDefaults, prefix:String = "") {

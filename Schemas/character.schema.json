@@ -38,6 +38,26 @@
         "pattern": "^[a-z0-9_-]{1,64}$"
       }
     },
+    "idle": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "maxItems": 128,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9_-]{1,64}$"
+      }
+    },
+    "click": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "maxItems": 128,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9_-]{1,64}$"
+      }
+    },
     "tasks": {
       "type": "object",
       "propertyNames": {

@@ -1,0 +1,46 @@
+{
+  "delay" : [
+    12,
+    22
+  ],
+  "frames" : [
+    "gesture-0",
+    "gesture-1",
+    "gesture-2",
+    "gesture-3",
+    "gesture-4",
+    "gesture-5",
+    "gesture-6",
+    "gesture-7",
+    "gesture-8",
+    "gesture-9",
+    "gesture-10",
+    "gesture-11"
+  ],
+  "loops" : false,
+  "milliseconds" : [
+    65,
+    75,
+    95,
+    65,
+    55,
+    70,
+    85,
+    95,
+    95,
+    95,
+    100,
+    115
+  ],
+  "overlays" : {
+    "gesture-10" : "accent-6",
+    "gesture-11" : "accent-7",
+    "gesture-4" : "accent-0",
+    "gesture-5" : "accent-1",
+    "gesture-6" : "accent-2",
+    "gesture-7" : "accent-3",
+    "gesture-8" : "accent-4",
+    "gesture-9" : "accent-5"
+  },
+  "priority" : 3
+}

@@ -161,6 +161,8 @@ private func temporaryStore() -> CharacterStore {
     try PackFiles.write(PoseInfo(name:"休息"),to:pose)
     let header = #""version":1,"id":"test","name":"Test","defaultPose":"rest""#
     for (extra,field) in [(#""order":["rest","rest"]"#,"order[1]"),(#""order":["other"]"#,"order[0]"),
+                          (#""idle":[]"#,"idle"),(#""idle":["other"]"#,"idle[0]"),
+                          (#""click":["rest","rest"]"#,"click[1]"),(#""click":null"#,"click"),
                           (#""tasks":{"work":{"name":"工作","success":"other"}}"#,"tasks.work.success"),
                           (#""tasks":{"work":{"name":"工作","success":null}}"#,"tasks.work.success"),
                           (#""ordder":[]"#,"ordder")] {
@@ -205,4 +207,43 @@ private func temporaryStore() -> CharacterStore {
     try check(Clip.CodingKeys.self,schema("action"))
     let actions = try get(pose,"properties","clips","properties")
     #expect(Set(actions.keys) == Set(Action.allCases.map(\.rawValue)))
+}
+
+@Test func bundledClaudeCharacterLoadsAndResolvesSharedTasks() throws {
+    let store = temporaryStore()
+    defer { try? FileManager.default.removeItem(at:store.home) }
+    let roles = store.list()
+    #expect(Set(roles.map(\.id)).isSuperset(of:["chatgpt","claude"]))
+    let claude = try store.load("claude")
+    #expect(claude.info.id == "claude" && claude.info.name == "Claude")
+    #expect(claude.fallback == .rest && claude.prefix == "character.claude." && claude.travel)
+    #expect(Set(claude.poses).isSuperset(of:Pose.standard))
+    let defaults = claude.choices()
+    #expect(defaults.base == .rest)
+    #expect(defaults.idle == [.reading,.tea,.thinking,.idea])
+    #expect(defaults.click == [.greet,.happy,.idea,.shy,.confidence,.tea])
+    let gpt = try store.load("chatgpt")
+    #expect(gpt.choices().click == Expressions.defaultClick)
+    let tasksRoot = builtin.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Tasks")
+    let mapping = try TaskLibrary(folder:tasksRoot,strict:true).mapping(for:claude)
+    #expect(mapping.profiles["research"]?.pose(.working) == .reading)
+    #expect(mapping.profiles["research"]?.pose(.success) == .idea)
+    #expect(mapping.profiles["chat"]?.pose(.success) == .idea)
+    #expect(mapping.profiles["work"]?.pose(.success) == .happy)
+    for id in ["work","research","chat"] {
+        let profile = try #require(mapping.profiles[id])
+        #expect(profile.pose(.failure) == .confused)
+        #expect(claude.pictures[claude.resolve(profile.pose(.working))] != nil)
+        #expect(claude.pictures[claude.resolve(profile.pose(.thinking))] != nil)
+        #expect(claude.pictures[claude.resolve(profile.pose(.success))] != nil)
+        #expect(claude.pictures[claude.resolve(profile.pose(.failure))] != nil)
+    }
+    for pose in [Pose.rest,.greet,.reading,.idea,.shy,.confidence,.thinking,.working,.confused,.annoyed] {
+        #expect(claude.animation.clips[pose]?[.blink] != nil)
+    }
+    #expect(claude.animation.clips[.working]?[.body]?.loops == true)
+    #expect(claude.animation.clips[.sleeping]?[.body]?.loops == true)
+    #expect(claude.animation.clips[.tea]?[.accent] != nil)
+    #expect(claude.animation.clips[.idea]?[.gesture]?.overlays?.isEmpty == false)
+    #expect(claude.animation.clips[.happy]?[.gesture]?.overlays?.isEmpty == false)
 }
